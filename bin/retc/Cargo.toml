@@ -1,0 +1,39 @@
+[package]
+name = "retc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Ethereum Classic node built from unmodified upstream reth crates"
+default-run = "retc"
+
+[lints]
+workspace = true
+
+[dependencies]
+# local
+etc-node.workspace = true
+
+# reth
+reth-cli-util.workspace = true
+reth-ethereum-cli.workspace = true
+
+[build-dependencies]
+smolgen.workspace = true
+
+[dev-dependencies]
+reth-db.workspace = true
+tempfile.workspace = true
+
+[features]
+default = ["jemalloc"]
+jemalloc = [
+    "reth-cli-util/jemalloc",
+    "reth-ethereum-cli/jemalloc",
+]
+
+[[bin]]
+name = "retc"
+path = "src/main.rs"

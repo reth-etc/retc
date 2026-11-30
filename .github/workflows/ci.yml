@@ -1,0 +1,176 @@
+# Build, test and lint the workspace on every push and pull request.
+#
+# The workspace builds against the Reth release named in `reth-rev` (git dependencies on the
+# paradigmxyz/reth tag in Cargo.toml, resolved by Cargo.lock), so a job needs only a checkout of
+# this repository. To move to another Reth release, change `reth-rev` and Cargo.toml in the same
+# change as the code that needs it; scripts/check-reth-rev.sh checks that they agree.
+#
+# Steps, in the order a Reth bump should read them:
+#
+#   1. check-reth-rev.sh: every Reth dependency is the release `reth-rev` names, and Cargo.lock
+#      resolves Reth to that release's commit.
+#   2. "Upgrade contract": the tests that pin Reth behaviour Retc relies on, named one by one, so
+#      a bump that changes it fails here, first, with its name. The tests are selected by name;
+#      the step fails when a name matches no test, so a rename cannot silently empty it.
+#   3. The workspace unit tests, the t8n state-root replays, the template build on a private chain
+#      (etc-mining), the CPU miner's dependency check, the end-to-end tests, and the tests of
+#      the process defaults and of the built binary.
+#   4. clippy and rustdoc with warnings denied. They are denied for Retc's own crates only: the
+#      flags after `--` (clippy) and RUSTDOCFLAGS with `--no-deps` (rustdoc) reach the workspace
+#      members and not the Reth crates, whose own warnings do not fail this workflow.
+#   5. The `test-utils` guard: no `test-utils` feature of any crate reaches the shipped binary's
+#      normal dependency graph (`cargo tree`), so test-only API never ships.
+
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: 1
+  # Test builds need no debuginfo; it shrinks the build of Reth's crates a good deal.
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out retc
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: false
+          cache-on-failure: true
+
+      - name: Check the Reth release
+        run: scripts/check-reth-rev.sh
+
+      # What each filter pins (cargo matches a filter as a substring of the test path):
+      #   engine error text: EtcConsensus recovers "was this transient" from the Display string
+      #     the engine answers INVALID with (etc-consensus shim/engine_error.rs); the two tests
+      #     fail when Reth changes the text of a consensus error.
+      #   static files and checkpoints: the backfill writes headers to Reth's static files and
+      #     sets stage checkpoints itself; these run it over a real provider factory and fail
+      #     when Reth changes how static files, checkpoints or their pruning behave.
+      #   unwind: a heavier fork is unwound through Reth's real Headers and Bodies stages
+      #     (etc-sync backfill), and the TD table follows Reth's unwind of the canonical chain
+      #     (etc-engine td_table.rs).
+      #   forkchoice updates: the driver sends only the head, with zero safe and finalized
+      #     hashes, and retries a transient or SYNCING answer; these fix what it expects of the
+      #     engine. They run against a programmable engine, so the Reth half of that contract is
+      #     the end-to-end tests below.
+      #   own-block announcement: the node's own block goes out as Announcement(ValidHeader) then
+      #     Announcement(ValidBlock) on the block import queue; this runs real network managers
+      #     and fails when Reth changes who gets the full block and who the hash.
+      #   mining RPC: the six eth mining methods and miner_setGasPrice replace Reth's
+      #     stubs on a launched node, which fails when Reth renames or duplicates one of them.
+      - name: Upgrade contract
+        run: |
+          filters=(
+            transient_errors_are_recognised_from_the_message_the_engine_answers
+            permanent_errors_and_look_alike_messages_are_not_transient
+            static_headers_above_the_checkpoint_are_pruned
+            checkpoint_ahead_of_static_files_is_an_error
+            header_stage_unwinds_externally_written_headers
+            a_heavier_fork_unwinds_to_its_attachment
+            a_crash_between_the_unwind_and_the_first_chunk
+            a_fork_run_the_pipeline_refuses_to_unwind
+            unwind_moves_the_frontier_back_and_keeps_old_hashes
+            every_forkchoice_update_has_zero_safe_and_finalized_hashes
+            a_transient_engine_answer_is_retried_on_the_next_tick
+            a_transient_engine_invalid_remains_retryable
+            valid_header_then_valid_block_reach_peers_in_order
+            six_eth_mining_methods_and_set_gas_price_are_replaced_not_duplicated
+          )
+          # Compile once, with cargo's errors visible: a build failure must not read as a
+          # filter that matches no test.
+          cargo test --locked --workspace --lib --no-run
+          for filter in "${filters[@]}"; do
+            found="$(cargo test --locked --workspace --lib -- --list "$filter" |
+              grep -c ': test$' || true)"
+            if [[ "$found" -eq 0 ]]; then
+              echo "::error::the upgrade-contract filter '$filter' matches no test"
+              exit 1
+            fi
+          done
+          cargo test --locked --workspace --lib -- "${filters[@]}"
+
+      # `--test` names resolve across the workspace: t8n (etc-evm), template (etc-mining) and
+      # dependencies (etc-cpu-miner). Each name is unique, and cargo fails when one matches no target.
+      - name: Unit tests, t8n, templates and dependencies
+        run: cargo test --locked --workspace --lib --test t8n --test template --test dependencies
+
+      - name: End-to-end tests
+        run: cargo test --locked -p etc-node --test e2e
+
+      # The process-global defaults `init_identity` sets are read once per process, so they are
+      # tested in a binary of their own.
+      - name: Identity and defaults
+        run: cargo test --locked -p etc-node --test defaults
+
+      # The built binary: its version and client id, its command line and what it refuses, and
+      # the operator procedure of `retc fork-mark clear`.
+      - name: Binary tests
+        run: cargo test --locked -p retc
+
+  lint:
+    name: Clippy and docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out retc
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: false
+          cache-on-failure: true
+
+      - name: Check the Reth release
+        run: scripts/check-reth-rev.sh
+
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Docs
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked --workspace --no-deps
+
+      # Test-only API (`test-utils` features, in Reth's crates and Retc's own) is for dev builds;
+      # the binary's normal dependency graph must not enable any of it.
+      - name: No test-utils in the binary
+        run: |
+          if cargo tree --locked -e features --edges normal -p retc | grep test-utils; then
+            echo "::error::a test-utils feature reaches the retc binary (see the lines above)"
+            exit 1
+          fi

@@ -1,0 +1,500 @@
+//! The ETC transaction pool policy: the pool accepts the types a block may include (type 0
+//! always, type 1 once the head is at Magneto, never types 2, 3 and 4), as blocks do through
+//! `etc_evm::etc_tx_registry`. A non-local transaction paying
+//! less than the miner's gas price ([`MinerGasPrice`]) or `--txpool.minimal-protocol-fee` is
+//! refused as underpriced; a local one may pay zero. The pool re-injects nothing after a reorg
+//! whose heads are more than 64 blocks apart, and is reconciled after a backfill run.
+
+use alloy_consensus::{constants::EIP2930_TX_TYPE_ID, BlockHeader, Transaction, Typed2718};
+use alloy_primitives::{Address, B256};
+use etc_mining::MinerGasPrice;
+use etc_sync::link::DriverEnd;
+use reth_chainspec::{ChainSpecProvider, EthereumHardforks};
+use reth_primitives_traits::{transaction::error::InvalidTransactionError, Account, NodePrimitives};
+use reth_provider::{
+    BlockHashReader, BlockNumReader, CanonStateNotification, ChangedAccount, ProviderResult,
+    StateProviderFactory,
+};
+use reth_transaction_pool::{
+    blobstore::BlobStore, error::InvalidPoolTransactionError,
+    validate::EthTransactionValidatorBuilder, EthPooledTransaction, EthTransactionValidator,
+    PoolTransaction, TransactionPoolExt,
+};
+use std::time::Duration;
+use tracing::debug;
+
+/// Builds Reth's Ethereum validator restricted to the types an ETC block can include, refusing
+/// what `price` excludes and the non-local transactions paying less than `floor`. Type 1 is gated
+/// in the stateless hook, not by `no_eip2718`, which is fixed at build time: a node syncing from
+/// genesis would refuse it after Magneto until restarted.
+pub(crate) fn etc_validator<C, Evm, S>(
+    builder: EthTransactionValidatorBuilder<C, Evm>,
+    blob_store: S,
+    price: MinerGasPrice,
+    floor: u64,
+) -> EthTransactionValidator<C, EthPooledTransaction, Evm>
+where
+    C: BlockNumReader
+        + ChainSpecProvider<ChainSpec: EthereumHardforks>
+        + Clone
+        + Send
+        + Sync
+        + 'static,
+    S: BlobStore,
+{
+    let mut validator = builder.no_eip1559().no_eip4844().no_eip7702().build(blob_store);
+    let client = validator.client().clone();
+    let locals = validator.local_transactions_config().clone();
+    validator.set_additional_stateless_validation(move |origin, tx: &EthPooledTransaction| {
+        let local = locals.is_local(origin, &tx.sender());
+        if price.excludes(tx, local) || (!local && tx.max_fee_per_gas() < u128::from(floor)) {
+            return Err(InvalidPoolTransactionError::Underpriced);
+        }
+        if Typed2718::ty(tx) != EIP2930_TX_TYPE_ID {
+            return Ok(());
+        }
+        let head = client.best_block_number().unwrap_or_default();
+        if client.chain_spec().is_berlin_active_at_block(head) {
+            Ok(())
+        } else {
+            Err(InvalidTransactionError::Eip2930Disabled.into())
+        }
+    });
+    validator
+}
+
+/// Head distance past which a reorg re-injects nothing into the pool, as the reference behaviour:
+/// the old and the new head more than this many blocks apart.
+pub(crate) const MAX_REINJECT_DEPTH: u64 = 64;
+
+/// `notification` as the pool's maintenance gets it: a reorg whose heads are more than
+/// [`MAX_REINJECT_DEPTH`] apart becomes a commit of the new chain, which Reth's maintenance takes
+/// as a drift (every sender reloaded) without re-injecting the old chain's transactions.
+pub(crate) fn bound_reinjection<N: NodePrimitives>(
+    notification: CanonStateNotification<N>,
+) -> CanonStateNotification<N> {
+    match notification {
+        CanonStateNotification::Reorg { old, new }
+            if old.tip().number().abs_diff(new.tip().number()) > MAX_REINJECT_DEPTH =>
+        {
+            CanonStateNotification::Commit { new }
+        }
+        notification => notification,
+    }
+}
+
+/// Reconciles `pool` with the chain at a head it was not told about, the end of a backfill run:
+/// each sender's transactions below its nonce, or costing more than its balance, are dropped.
+/// Reth's maintenance hears of no block a backfill writes, and parks unpayable transactions.
+pub(crate) async fn reconcile_unnotified_heads<P, Pool>(provider: P, pool: Pool, link: DriverEnd)
+where
+    P: StateProviderFactory + BlockNumReader + BlockHashReader,
+    Pool: TransactionPoolExt,
+{
+    let mut ticks = tokio::time::interval(Duration::from_secs(1));
+    let mut unnotified = Unnotified::default();
+    loop {
+        ticks.tick().await;
+        let head = provider.best_block_number().and_then(|n| provider.block_hash(n));
+        let seen = pool.block_info().last_seen_block_hash;
+        let head = head.ok().flatten().filter(|hash| *hash != seen && !link.is_active());
+        if let Some(head) = unnotified.due(head) {
+            let state = provider.latest();
+            match state.and_then(|state| reconcile(&pool, |sender| state.basic_account(sender))) {
+                Ok(()) => unnotified.reconciled = Some(head),
+                Err(err) => debug!(target: "txpool", %err, "pool reconciliation failed"),
+            }
+        }
+    }
+}
+
+/// The heads the pool was not told about, one per tick of [`reconcile_unnotified_heads`].
+#[derive(Debug, Default)]
+struct Unnotified {
+    previous: Option<B256>,
+    reconciled: Option<B256>,
+}
+
+impl Unnotified {
+    /// The head to reconcile now: unnotified on two ticks in a row, since Reth's maintenance takes
+    /// a notified head at once, and not reconciled yet.
+    fn due(&mut self, head: Option<B256>) -> Option<B256> {
+        let due = head.filter(|_| head == self.previous && head != self.reconciled);
+        self.previous = head;
+        due
+    }
+}
+
+/// Drops the transactions of `pool` below their sender's nonce or costing more than its balance,
+/// with `account` reading the accounts.
+fn reconcile<Pool: TransactionPoolExt>(
+    pool: &Pool,
+    account: impl Fn(&Address) -> ProviderResult<Option<Account>>,
+) -> ProviderResult<()> {
+    let (mut accounts, mut unpayable) = (Vec::new(), Vec::new());
+    for address in pool.unique_senders() {
+        let Account { nonce, balance, .. } = account(&address)?.unwrap_or_default();
+        let txs = pool.get_transactions_by_sender(address);
+        unpayable.extend(txs.iter().filter(|tx| *tx.cost() > balance).map(|tx| *tx.hash()));
+        accounts.push(ChangedAccount { address, nonce, balance });
+    }
+    pool.remove_transactions(unpayable);
+    // Discards what is below each nonce and parks what a removal left gapped.
+    pool.update_accounts(accounts);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloy_chains::Chain;
+    use alloy_consensus::{Header, SignableTransaction, TxEip1559, TxEip2930, TxLegacy};
+    use alloy_eips::eip2718::{Decodable2718, Encodable2718};
+    use alloy_genesis::Genesis;
+    use alloy_network::TxSignerSync;
+    use alloy_primitives::{Address, TxKind, B256, U256};
+    use etc_chainspec::{EtcChainSpec, EtcForkBlocks, EtcParams};
+    use etc_evm::EtcEvmConfig;
+    use reth_e2e_test_utils::{transaction::TransactionTestContext, wallet::test_signer};
+    use reth_ethereum_primitives::PooledTransactionVariant;
+    use reth_primitives_traits::SignedTransaction;
+    use reth_provider::test_utils::{ExtendedAccount, MockEthProvider};
+    use reth_ethereum_primitives::{Block, EthPrimitives};
+    use reth_primitives_traits::RecoveredBlock;
+    use reth_transaction_pool::{
+        blobstore::InMemoryBlobStore,
+        error::{InvalidPoolTransactionError, PoolError, PoolErrorKind},
+        noop::MockTransactionValidator,
+        test_utils::{MockOrdering, MockTransaction},
+        LocalTransactionConfig, Pool, PoolTransaction, TransactionOrigin, TransactionPool,
+        TransactionValidationOutcome,
+    };
+    use std::sync::Arc;
+
+    const ONE_GWEI: u128 = 1_000_000_000;
+    // Any price above every floor: these tests are about transaction types, not price.
+    const PRICE: u128 = 20 * ONE_GWEI;
+
+    const CHAIN_ID: u64 = 61_000;
+    const MAGNETO: u64 = 2;
+
+    type Provider = MockEthProvider<reth_ethereum_primitives::EthPrimitives, EtcChainSpec>;
+
+    /// A chain with Magneto at block 2 and every earlier fork at genesis.
+    fn spec() -> EtcChainSpec {
+        let mut genesis = Genesis::default().with_gas_limit(8_000_000);
+        genesis.config.chain_id = CHAIN_ID;
+        let blocks = EtcForkBlocks {
+            homestead: Some(0),
+            gas_reprice: Some(0),
+            die_hard: Some(0),
+            gotham: Some(0),
+            defuse: Some(0),
+            atlantis: Some(0),
+            agharta: Some(0),
+            phoenix: Some(0),
+            thanos: Some(0),
+            magneto: Some(MAGNETO),
+            mystique: Some(MAGNETO),
+            spiral: Some(MAGNETO),
+        };
+        let params = EtcParams { network_id: CHAIN_ID, ..Default::default() };
+        EtcChainSpec::new(Chain::from_id(CHAIN_ID), genesis, blocks, params)
+    }
+
+    /// A provider at the genesis block with a funded sender, and the validator over it.
+    fn setup() -> (Provider, EthTransactionValidator<Provider, EthPooledTransaction, EtcEvmConfig>)
+    {
+        setup_with(MinerGasPrice::default(), LocalTransactionConfig::default())
+    }
+
+    /// Like [`setup`], with the miner's price cell and the pool's local-transaction config; the
+    /// minimal fee is 1 wei, Retc's default.
+    fn setup_with(
+        price: MinerGasPrice,
+        locals: LocalTransactionConfig,
+    ) -> (Provider, EthTransactionValidator<Provider, EthPooledTransaction, EtcEvmConfig>) {
+        let provider = MockEthProvider::default().with_chain_spec(spec()).with_genesis_block();
+        let sender = test_signer(0).address();
+        provider.add_account(sender, ExtendedAccount::new(0, U256::from(10).pow(U256::from(18))));
+        let builder = EthTransactionValidatorBuilder::new(
+            provider.clone(),
+            EtcEvmConfig::new(Arc::new(spec())),
+        )
+        .with_local_transactions_config(locals);
+        (provider, etc_validator(builder, InMemoryBlobStore::default(), price, 1))
+    }
+
+    /// Moves the head of `provider` to `number`.
+    fn set_head(provider: &Provider, number: u64) {
+        let header = Header { number, gas_limit: 8_000_000, ..Default::default() };
+        provider.add_header(B256::repeat_byte(number as u8), header);
+    }
+
+    /// The pool form of the 2718 encoding of a signed transaction, as a peer or `eth_send...`
+    /// delivers it.
+    fn pooled(encoded: &[u8]) -> EthPooledTransaction {
+        let tx = PooledTransactionVariant::decode_2718_exact(encoded).unwrap();
+        EthPooledTransaction::from_pooled(tx.try_into_recovered().unwrap())
+    }
+
+    fn to() -> TxKind {
+        TxKind::Call(Address::repeat_byte(0x42))
+    }
+
+    fn legacy() -> EthPooledTransaction {
+        legacy_at(PRICE)
+    }
+
+    fn legacy_at(gas_price: u128) -> EthPooledTransaction {
+        let mut tx = TxLegacy {
+            chain_id: Some(CHAIN_ID),
+            gas_limit: 21_000,
+            gas_price,
+            to: to(),
+            ..Default::default()
+        };
+        let signature = test_signer(0).sign_transaction_sync(&mut tx).unwrap();
+        pooled(&tx.into_signed(signature).encoded_2718())
+    }
+
+    fn access_list() -> EthPooledTransaction {
+        let mut tx = TxEip2930 {
+            chain_id: CHAIN_ID,
+            gas_limit: 21_000,
+            gas_price: PRICE,
+            to: to(),
+            ..Default::default()
+        };
+        let signature = test_signer(0).sign_transaction_sync(&mut tx).unwrap();
+        pooled(&tx.into_signed(signature).encoded_2718())
+    }
+
+    fn dynamic_fee() -> EthPooledTransaction {
+        let mut tx = TxEip1559 {
+            chain_id: CHAIN_ID,
+            gas_limit: 21_000,
+            max_fee_per_gas: PRICE,
+            max_priority_fee_per_gas: 1_000_000_000,
+            to: to(),
+            ..Default::default()
+        };
+        let signature = test_signer(0).sign_transaction_sync(&mut tx).unwrap();
+        pooled(&tx.into_signed(signature).encoded_2718())
+    }
+
+    async fn blob() -> EthPooledTransaction {
+        let tx = TransactionTestContext::tx_with_blobs(CHAIN_ID, test_signer(0)).await.unwrap();
+        pooled(&tx.encoded_2718())
+    }
+
+    async fn set_code() -> EthPooledTransaction {
+        let tx = TransactionTestContext::set_code_tx(CHAIN_ID, Address::ZERO, test_signer(0)).await;
+        pooled(&tx.encoded_2718())
+    }
+
+    type Validator = EthTransactionValidator<Provider, EthPooledTransaction, EtcEvmConfig>;
+
+    /// The error the validator refuses `tx` with, or `None` if it is valid.
+    fn refusal(
+        validator: &Validator,
+        tx: EthPooledTransaction,
+    ) -> Option<InvalidPoolTransactionError> {
+        refusal_from(validator, TransactionOrigin::External, tx)
+    }
+
+    fn refusal_from(
+        validator: &Validator,
+        origin: TransactionOrigin,
+        tx: EthPooledTransaction,
+    ) -> Option<InvalidPoolTransactionError> {
+        match validator.validate_one(origin, tx) {
+            TransactionValidationOutcome::Valid { .. } => None,
+            TransactionValidationOutcome::Invalid(_, error) => Some(error),
+            other => panic!("unexpected outcome: {other:?}"),
+        }
+    }
+
+    /// The consensus error of a refusal. A refused type is a setting of the node, not a fault of
+    /// the sender, so the peer that sent it is not penalised (Reth's `on_bad_import`).
+    fn disabled(error: Option<InvalidPoolTransactionError>) -> InvalidTransactionError {
+        let error = error.expect("the transaction is refused");
+        let InvalidPoolTransactionError::Consensus(consensus) = &error else {
+            panic!("unexpected error: {error:?}");
+        };
+        let consensus = consensus.clone();
+        let error = PoolError::new(B256::ZERO, PoolErrorKind::InvalidTransaction(error));
+        assert!(!error.is_bad_transaction());
+        consensus
+    }
+
+    #[tokio::test]
+    async fn the_pool_refuses_dynamic_fee_blob_and_set_code_transactions() {
+        let (provider, validator) = setup();
+        // Magneto is active at the head, so only the type decides.
+        set_head(&provider, MAGNETO);
+        assert_eq!(
+            disabled(refusal(&validator, dynamic_fee())),
+            InvalidTransactionError::Eip1559Disabled
+        );
+        assert_eq!(
+            disabled(refusal(&validator, blob().await)),
+            InvalidTransactionError::Eip4844Disabled
+        );
+        assert_eq!(
+            disabled(refusal(&validator, set_code().await)),
+            InvalidTransactionError::Eip7702Disabled
+        );
+    }
+
+    #[tokio::test]
+    async fn the_pool_accepts_legacy_transactions_before_and_after_magneto() {
+        let (provider, validator) = setup();
+        assert!(refusal(&validator, legacy()).is_none());
+        set_head(&provider, MAGNETO - 1);
+        assert!(refusal(&validator, legacy()).is_none());
+    }
+
+    #[tokio::test]
+    async fn the_pool_accepts_access_list_transactions_once_the_head_is_at_magneto() {
+        let (provider, validator) = setup();
+        // Head 1: the next block is Magneto, but the head is not.
+        set_head(&provider, MAGNETO - 1);
+        assert_eq!(
+            disabled(refusal(&validator, access_list())),
+            InvalidTransactionError::Eip2930Disabled
+        );
+        set_head(&provider, MAGNETO);
+        assert!(refusal(&validator, access_list()).is_none());
+    }
+
+    /// An underpriced refusal is not a bad transaction, so no peer is penalised for relaying it.
+    fn underpriced(error: Option<InvalidPoolTransactionError>) {
+        let error = error.expect("the transaction is refused");
+        assert!(matches!(error, InvalidPoolTransactionError::Underpriced), "{error:?}");
+        let error = PoolError::new(B256::ZERO, PoolErrorKind::InvalidTransaction(error));
+        assert!(!error.is_bad_transaction());
+    }
+
+    #[tokio::test]
+    async fn cell_zero_accepts_a_one_wei_remote_transaction() {
+        let (_, validator) = setup();
+        assert!(refusal(&validator, legacy_at(1)).is_none());
+    }
+
+    #[tokio::test]
+    async fn the_minimal_fee_refuses_a_remote_transaction_below_it_and_not_a_local_one() {
+        let (_, validator) = setup();
+        underpriced(refusal(&validator, legacy_at(0)));
+        assert!(refusal_from(&validator, TransactionOrigin::Local, legacy_at(0)).is_none());
+    }
+
+    #[tokio::test]
+    async fn cell_one_gwei_refuses_a_remote_one_wei_transaction_as_underpriced_not_bad() {
+        let price = MinerGasPrice::default();
+        price.set(ONE_GWEI);
+        let (_, validator) = setup_with(price.clone(), LocalTransactionConfig::default());
+        underpriced(refusal(&validator, legacy_at(1)));
+        assert!(refusal(&validator, legacy_at(ONE_GWEI)).is_none());
+        // The cell is read per transaction: lowering it admits what was refused.
+        price.set(0);
+        assert!(refusal(&validator, legacy_at(1)).is_none());
+    }
+
+    #[tokio::test]
+    async fn cell_one_gwei_accepts_a_local_origin_transaction() {
+        let price = MinerGasPrice::default();
+        price.set(ONE_GWEI);
+        let (_, validator) = setup_with(price, LocalTransactionConfig::default());
+        assert!(refusal_from(&validator, TransactionOrigin::Local, legacy_at(1)).is_none());
+    }
+
+    #[tokio::test]
+    async fn cell_one_gwei_accepts_a_txpool_locals_sender() {
+        let price = MinerGasPrice::default();
+        price.set(ONE_GWEI);
+        let mut locals = LocalTransactionConfig::default();
+        locals.local_addresses.insert(test_signer(0).address());
+        let (_, validator) = setup_with(price, locals);
+        assert!(refusal(&validator, legacy_at(1)).is_none());
+    }
+
+    #[tokio::test]
+    async fn nolocals_subjects_rpc_transactions_to_the_price() {
+        let price = MinerGasPrice::default();
+        price.set(ONE_GWEI);
+        let locals = LocalTransactionConfig { no_exemptions: true, ..Default::default() };
+        let (_, validator) = setup_with(price, locals);
+        underpriced(refusal_from(&validator, TransactionOrigin::Local, legacy_at(1)));
+    }
+
+    #[test]
+    fn a_reorg_whose_heads_are_more_than_64_apart_reinjects_nothing() {
+        let chain = |number| {
+            let header = Header { number, ..Default::default() };
+            let block = Block { header, ..Default::default() };
+            let block = RecoveredBlock::new_unhashed(block, vec![]);
+            Arc::new(reth_provider::Chain::<EthPrimitives>::new(
+                [block],
+                Default::default(),
+                Default::default(),
+            ))
+        };
+        let reorg = |old, new| {
+            bound_reinjection(CanonStateNotification::Reorg { old: chain(old), new: chain(new) })
+        };
+        assert!(matches!(reorg(100, 164), CanonStateNotification::Reorg { .. }));
+        assert!(matches!(reorg(164, 100), CanonStateNotification::Reorg { .. }));
+        let CanonStateNotification::Commit { new } = reorg(100, 165) else {
+            panic!("a reorg whose heads are 65 blocks apart is kept");
+        };
+        assert_eq!(new.tip().number, 165);
+        assert!(matches!(reorg(165, 100), CanonStateNotification::Commit { .. }));
+    }
+
+    #[tokio::test]
+    async fn reconciling_drops_what_is_below_the_nonce_or_costs_more_than_the_balance() {
+        let pool = Pool::new(
+            MockTransactionValidator::default(),
+            MockOrdering::default(),
+            InMemoryBlobStore::default(),
+            Default::default(),
+        );
+        let (a, b) = (Address::repeat_byte(0xa), Address::repeat_byte(0xb));
+        let tx = |sender, nonce, value: u64| {
+            MockTransaction::legacy()
+                .with_sender(sender)
+                .with_nonce(nonce)
+                .with_gas_limit(21_000)
+                .with_gas_price(10)
+                .with_value(U256::from(value))
+        };
+        // On the chain `a` sent two transactions and `b` holds less than its second one costs.
+        let txs = [tx(a, 0, 0), tx(a, 1, 0), tx(a, 2, 0), tx(b, 0, 0), tx(b, 1, 100_000)];
+        for tx in &txs {
+            pool.add_transaction(TransactionOrigin::External, tx.clone()).await.unwrap();
+        }
+        let accounts = |address: &Address| {
+            let nonce = if *address == a { 2 } else { 0 };
+            Ok(Some(Account { nonce, balance: U256::from(300_000), ..Default::default() }))
+        };
+        reconcile(&pool, accounts).unwrap();
+        let kept: Vec<_> = txs.iter().map(|tx| pool.contains(tx.get_hash())).collect();
+        assert_eq!(kept, [false, false, true, true, false]);
+    }
+
+    #[test]
+    fn an_unnotified_head_is_due_on_its_second_tick_and_once() {
+        let (a, b) = (Some(B256::repeat_byte(0xa)), Some(B256::repeat_byte(0xb)));
+        let mut unnotified = Unnotified::default();
+        assert_eq!(unnotified.due(a), None);
+        assert_eq!(unnotified.due(a), a);
+        unnotified.reconciled = a;
+        assert_eq!(unnotified.due(a), None);
+        // A notified head between two ticks of `b` resets the count.
+        assert_eq!(unnotified.due(b), None);
+        assert_eq!(unnotified.due(None), None);
+        assert_eq!(unnotified.due(b), None);
+        assert_eq!(unnotified.due(b), b);
+    }
+}

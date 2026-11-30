@@ -1,0 +1,49 @@
+[package]
+name = "etc-chainspec"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Ethereum Classic chain specifications, hardforks and fork ids for reth"
+
+[lints]
+workspace = true
+
+[dependencies]
+# reth
+reth-chainspec.workspace = true
+reth-cli.workspace = true
+reth-ethereum-forks.workspace = true
+reth-network-peers.workspace = true
+reth-primitives-traits.workspace = true
+
+# alloy
+alloy-chains.workspace = true
+alloy-consensus.workspace = true
+alloy-eips.workspace = true
+alloy-genesis.workspace = true
+alloy-primitives.workspace = true
+
+# misc
+auto_impl.workspace = true
+eyre.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[features]
+default = ["std"]
+std = [
+    "alloy-chains/std",
+    "alloy-consensus/std",
+    "alloy-eips/std",
+    "alloy-genesis/std",
+    "alloy-primitives/std",
+    "reth-chainspec/std",
+    "reth-ethereum-forks/std",
+    "reth-network-peers/std",
+    "reth-primitives-traits/std",
+    "serde/std",
+    "serde_json/std",
+]

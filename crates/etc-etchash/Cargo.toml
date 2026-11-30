@@ -1,0 +1,47 @@
+[package]
+name = "etc-etchash"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "The Etchash proof-of-work algorithm (ethash with the ECIP-1099 epoch length): epochs, caches, light and full hash, dataset files and store, seal hash and verifier"
+
+[lints]
+workspace = true
+
+[dependencies]
+# local
+etc-chainspec.workspace = true
+
+# alloy
+alloy-consensus.workspace = true
+alloy-primitives.workspace = true
+alloy-rlp.workspace = true
+
+# misc
+memmap2.workspace = true
+parking_lot.workspace = true
+rand.workspace = true
+schnellru.workspace = true
+sha3.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+alloy-primitives = { workspace = true, features = ["getrandom"] }
+tempfile.workspace = true
+
+[features]
+default = ["std"]
+# Exposes `etc_etchash::test_utils`, the light-hash test solver.
+test-utils = []
+std = [
+    "alloy-consensus/std",
+    "alloy-primitives/std",
+    "alloy-rlp/std",
+    "etc-chainspec/std",
+    "sha3/std",
+    "thiserror/std",
+]

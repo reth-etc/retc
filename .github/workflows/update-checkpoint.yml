@@ -1,0 +1,91 @@
+# Refresh the built-in checkpoint (and its ladder) of each network: the first step of preparing a
+# release.
+#
+# Every Retc binary holds the chain to one recent block of Classic mainnet and one of Mordor, and
+# to a ladder of their ancestors, one every 50,000 blocks down to the highest pin of the chain spec
+# (crates/etc-chainspec/res/checkpoint/<network>.json, see docs/architecture/cheap-chain.md). A
+# release protects as well as its checkpoint is recent, so this workflow is run by hand when a
+# release is being prepared (Actions, "Update checkpoint", Run workflow), and its pull request is
+# reviewed and merged BEFORE the release is tagged. There is no release workflow yet; when there
+# is one, it should depend on this step having been merged.
+#
+# What it does:
+#
+#   1. scripts/update-checkpoint.sh classic|mordor asks several independent public JSON-RPC
+#      endpoints for the head, takes the lowest, goes 50,000 blocks (about a week) back, rounds
+#      down to a multiple of 1,000, and asks the same endpoints for the ladder below it (an
+#      ancestor every 50,000 blocks). It writes the file only when, for the checkpoint and for
+#      EACH rung, every endpoint that answers (at least two) gives the same hash. A disagreement,
+#      or a block that fewer than two endpoints know, fails the job and changes nothing. When the
+#      new checkpoint would not be higher, the checkpoint stays and only its ladder is completed.
+#   2. The chainspec crate's tests run: they fail on a malformed checkpoint file and on a ladder
+#      that is not the complete one for its checkpoint.
+#   3. If a file changed, the change lands as a pull request from a branch.
+#
+# Needs no secrets: the endpoints are public and the pull request uses the workflow's own
+# GITHUB_TOKEN, so "Allow GitHub Actions to create and approve pull requests" must be on
+# (Settings, Actions, General). A pull request opened with GITHUB_TOKEN does not start other
+# workflows; reviewers read the values in its description.
+
+name: Update checkpoint
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-checkpoint
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Update checkpoint
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      # Cargo fetches the Reth release (git dependencies, see `reth-rev`) by itself.
+      - name: Check out retc
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Update the checkpoints
+        run: |
+          scripts/update-checkpoint.sh classic
+          scripts/update-checkpoint.sh mordor
+
+      - name: Test the chainspec crate
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable test -p etc-chainspec
+
+      - name: Create a pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- crates/etc-chainspec/res/checkpoint; then
+            echo "The checkpoints are up to date; nothing to do."
+            exit 0
+          fi
+          head_branch="chore/update-checkpoint-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$head_branch"
+          git add crates/etc-chainspec/res/checkpoint
+          git commit -m "Update the built-in checkpoints"
+          git push origin "$head_branch"
+          {
+            echo "Refreshed by the \`update-checkpoint\` workflow while preparing a release."
+            echo
+            echo "Each checkpoint is at least 50,000 blocks behind the lowest head of the endpoints"
+            echo "asked, and every endpoint that answered gave the same hash for it and for every"
+            echo "rung of its ladder, one ancestor every 50,000 blocks (see the job log)."
+            echo
+            echo "Checkpoint lines changed (the ladder rungs are in the diff of the files):"
+            git diff HEAD~1 --unified=0 -- crates/etc-chainspec/res/checkpoint | grep '^[+-]  "' || true
+            echo
+            echo "Review the numbers and hashes, merge, then tag the release."
+          } > body.md
+          gh pr create --base "$GITHUB_REF_NAME" --head "$head_branch" \
+            --title "Update the built-in checkpoints" --body-file body.md

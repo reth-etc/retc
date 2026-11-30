@@ -1,0 +1,58 @@
+[package]
+name = "etc-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Ethereum Classic payload types, total-difficulty store and engine tree configuration for reth's engine"
+
+[lints]
+workspace = true
+
+[features]
+# Exposes `etc_engine::test_utils`, the helpers the unit tests of this crate and of the crates
+# above share.
+test-utils = ["reth-provider/test-utils"]
+
+[dependencies]
+# local
+etc-evm.workspace = true
+
+# reth
+reth-chainspec.workspace = true
+reth-db-api.workspace = true
+reth-engine-primitives = { workspace = true, features = ["std"] }
+reth-ethereum-engine-primitives = { workspace = true, features = ["std"] }
+reth-ethereum-primitives = { workspace = true, features = ["serde"] }
+reth-evm = { workspace = true, features = ["std"] }
+reth-evm-ethereum = { workspace = true, features = ["std"] }
+reth-node-api.workspace = true
+reth-node-builder.workspace = true
+reth-payload-primitives.workspace = true
+reth-primitives-traits = { workspace = true, features = ["serde"] }
+reth-provider.workspace = true
+reth-storage-errors = { workspace = true, features = ["std"] }
+reth-tasks.workspace = true
+
+# alloy
+alloy-consensus.workspace = true
+alloy-eips.workspace = true
+alloy-primitives.workspace = true
+alloy-rpc-types-engine = { workspace = true, features = ["std"] }
+
+# misc
+eyre.workspace = true
+serde.workspace = true
+tokio = { workspace = true, features = ["macros", "sync", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+etc-chainspec.workspace = true
+etc-consensus = { workspace = true, features = ["test-utils"] }
+
+reth-chain-state.workspace = true
+reth-provider = { workspace = true, features = ["test-utils"] }
+serde_json = { workspace = true, features = ["std"] }
+tokio = { workspace = true, features = ["rt", "macros", "sync", "time"] }

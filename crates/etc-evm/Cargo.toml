@@ -1,0 +1,50 @@
+[package]
+name = "etc-evm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Ethereum Classic EVM configuration (fork to spec mapping, ECIP-1017 rewards) for reth"
+
+[lints]
+workspace = true
+
+[dependencies]
+# local
+etc-chainspec.workspace = true
+
+# reth
+reth-chainspec.workspace = true
+reth-ethereum-primitives.workspace = true
+reth-evm = { workspace = true, features = ["std"] }
+reth-evm-ethereum = { workspace = true, features = ["std"] }
+reth-primitives-traits.workspace = true
+evm2 = { workspace = true, features = ["block"] }
+
+# alloy
+alloy-consensus.workspace = true
+alloy-eip7928.workspace = true
+alloy-primitives.workspace = true
+
+[dev-dependencies]
+alloy-genesis.workspace = true
+alloy-rlp.workspace = true
+reth-storage-api.workspace = true
+reth-trie-common.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["std"] }
+
+[features]
+default = ["std"]
+std = [
+    "alloy-consensus/std",
+    "alloy-eip7928/std",
+    "alloy-primitives/std",
+    "etc-chainspec/std",
+    "evm2/std",
+    "reth-chainspec/std",
+    "reth-ethereum-primitives/std",
+    "reth-primitives-traits/std",
+]

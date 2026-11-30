@@ -1,0 +1,35 @@
+[package]
+name = "etc-cpu-miner"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Ethereum Classic CPU miner: nonce search threads, hash-rate meter and the dataset policy"
+
+[lints]
+workspace = true
+
+[dependencies]
+# local: the only workspace crates this crate may name (checked by tests/dependencies.rs)
+etc-etchash.workspace = true
+etc-mining.workspace = true
+
+# misc
+alloy-primitives.workspace = true
+clap.workspace = true
+dirs-next.workspace = true
+rand.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tracing.workspace = true
+
+[dev-dependencies]
+etc-mining = { workspace = true, features = ["test-utils"] }
+
+# a template for `Submitter::for_tests`
+alloy-consensus.workspace = true
+reth-ethereum-primitives.workspace = true
+reth-primitives-traits.workspace = true
+
+tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util"] }

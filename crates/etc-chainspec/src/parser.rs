@@ -1,0 +1,415 @@
+//! `--chain` value parser for the `retc` CLI.
+
+use crate::{EtcChainSpec, CLASSIC, MORDOR};
+use alloy_chains::Chain;
+use reth_cli::chainspec::{parse_genesis, ChainSpecParser};
+use std::sync::Arc;
+
+/// Chains supported by `retc`. The first value is the default.
+pub const SUPPORTED_CHAINS: &[&str] = &["classic", "mordor"];
+
+/// The Ethereum network a chain id belongs to, for the ids Reth ships Ethereum infrastructure for
+/// (those with a DNS discovery tree in `alloy-chains`: mainnet, Sepolia, Holesky, Hoodi and the
+/// retired Goerli, Ropsten and Rinkeby). Reth keys its other Ethereum-only hosts (ERA, snapshot
+/// discovery) on the same chains; other ids, which a private network may reuse, have none of it.
+pub fn ethereum_network(chain_id: u64) -> Option<String> {
+    let chain = Chain::from_id(chain_id);
+    chain.public_dns_network_protocol()?;
+    chain.named().map(|named| named.to_string())
+}
+
+/// Refuses a genesis whose chain id is one of [`ethereum_network`]: Reth would apply Ethereum's
+/// DNS discovery tree, ERA hosts and snapshot checks to it, which this binary does not run.
+fn reject_ethereum(chain_id: u64) -> eyre::Result<()> {
+    if let Some(network) = ethereum_network(chain_id) {
+        eyre::bail!(
+            "chain id {chain_id} is Ethereum's {network}: this binary runs Ethereum Classic \
+             networks (classic is 61, mordor is 63) and private networks. Reth would give a \
+             chain with this id Ethereum's DNS discovery tree, ERA hosts and snapshots, so a \
+             genesis file must use a chain id that no Ethereum network has"
+        );
+    }
+    Ok(())
+}
+
+/// Parses a built-in chain name, a path to a genesis file or an inline genesis JSON. A genesis
+/// whose chain id is an Ethereum network's ([`ethereum_network`]) is refused.
+pub fn chain_value_parser(s: &str) -> eyre::Result<Arc<EtcChainSpec>> {
+    Ok(match s {
+        "classic" => CLASSIC.clone(),
+        "mordor" => MORDOR.clone(),
+        _ => {
+            let genesis = parse_genesis(s)?;
+            reject_ethereum(genesis.config.chain_id)?;
+            Arc::new(EtcChainSpec::from_genesis(genesis)?)
+        }
+    })
+}
+
+/// Ethereum Classic chain specification parser.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct EtcChainSpecParser;
+
+impl ChainSpecParser for EtcChainSpecParser {
+    type ChainSpec = EtcChainSpec;
+
+    const SUPPORTED_CHAINS: &'static [&'static str] = SUPPORTED_CHAINS;
+
+    fn parse(s: &str) -> eyre::Result<Arc<Self::ChainSpec>> {
+        chain_value_parser(s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        EtcHardfork, EtcHardforks, EtcParams, CLASSIC_CHAIN_ID, CLASSIC_NETWORK_ID,
+        MORDOR_CHAIN_ID, MORDOR_NETWORK_ID,
+    };
+    use reth_chainspec::{
+        EthChainSpec, EthereumHardfork, EthereumHardforks, ForkCondition, Hardforks, Head,
+    };
+    use std::collections::BTreeMap;
+
+    /// A `config` section for Classic written with the ETC keys only.
+    const ETC_KEYS_CLASSIC_CONFIG: &str = r#"{
+    "chainId": 61,
+    "homesteadBlock": 1150000,
+    "ecip1015Block": 2500000,
+    "eip150Block": 2500000,
+    "dieHardBlock": 3000000,
+    "gothamBlock": 5000000,
+    "ecip1041Block": 5900000,
+    "ecip1017EraRounds": 5000000,
+    "byzantiumBlock": 8772000,
+    "atlantisBlock": 8772000,
+    "constantinopleBlock": 9573000,
+    "petersburgBlock": 9573000,
+    "aghartaBlock": 9573000,
+    "istanbulBlock": 10500839,
+    "phoenixBlock": 10500839,
+    "thanosBlock": 11700000,
+    "berlinBlock": 13189133,
+    "magnetoBlock": 13189133,
+    "mystiqueBlock": 14525000,
+    "spiralBlock": 19250000,
+    "ethash": {}
+  }"#;
+
+    /// A `config` section for Mordor written with the ETC keys only: no Homestead, Tangerine,
+    /// Die Hard, Gotham or ECIP-1041 keys, everything before Agharta is implied by Byzantium.
+    const ETC_KEYS_MORDOR_CONFIG: &str = r#"{
+    "chainId": 63,
+    "byzantiumBlock": 0,
+    "atlantisBlock": 0,
+    "constantinopleBlock": 301243,
+    "petersburgBlock": 301243,
+    "aghartaBlock": 301243,
+    "istanbulBlock": 999983,
+    "phoenixBlock": 999983,
+    "ecip1017EraRounds": 2000000,
+    "thanosBlock": 2520000,
+    "berlinBlock": 3985893,
+    "magnetoBlock": 3985893,
+    "mystiqueBlock": 5520000,
+    "spiralBlock": 9957000,
+    "ethash": {}
+  }"#;
+
+    const MORDOR_GENESIS_FIELDS: &str = r#"
+  "nonce": "0x0",
+  "timestamp": "0x5d9676db",
+  "extraData": "0x70686f656e697820636869636b656e206162737572642062616e616e61",
+  "gasLimit": "0x2fefd8",
+  "difficulty": "0x20000",
+  "mixHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+  "coinbase": "0x0000000000000000000000000000000000000000",
+  "alloc": {}"#;
+
+    #[test]
+    fn parse_known_chains() {
+        assert_eq!(EtcChainSpecParser::parse("classic").unwrap().chain_id(), CLASSIC_CHAIN_ID);
+        assert_eq!(EtcChainSpecParser::parse("mordor").unwrap().chain_id(), MORDOR_CHAIN_ID);
+        assert_eq!(EtcChainSpecParser::default_value(), Some("classic"));
+        for &chain in EtcChainSpecParser::SUPPORTED_CHAINS {
+            EtcChainSpecParser::parse(chain).unwrap();
+        }
+    }
+
+    #[test]
+    fn parse_genesis_file_with_etc_keys() {
+        // A Mordor-like genesis written with the Ethereum keys for the shared forks and ETC keys
+        // for the rest. `daoForkBlock` and `terminalTotalDifficulty` must be ignored.
+        let s = format!(
+            r#"{{
+  "config": {{
+    "chainId": 63,
+    "networkId": 7,
+    "homesteadBlock": 0,
+    "daoForkBlock": 1920000,
+    "daoForkSupport": false,
+    "eip150Block": 0,
+    "eip155Block": 0,
+    "eip158Block": 0,
+    "byzantiumBlock": 0,
+    "constantinopleBlock": 301243,
+    "petersburgBlock": 301243,
+    "istanbulBlock": 999983,
+    "berlinBlock": 3985893,
+    "terminalTotalDifficulty": 1,
+    "gothamBlock": 0,
+    "ecip1017EraRounds": 2000000,
+    "ecip1041Block": 0,
+    "thanosBlock": 2520000,
+    "mystiqueBlock": 5520000,
+    "spiralBlock": 9957000,
+    "ethash": {{}}
+  }},{MORDOR_GENESIS_FIELDS}
+}}"#
+        );
+        let spec = EtcChainSpecParser::parse(&s).unwrap();
+        assert_eq!(spec.genesis_hash(), MORDOR.genesis_hash());
+        assert_eq!(spec.chain_id(), 63);
+        assert_eq!(spec.network_id(), 7);
+        assert_eq!(spec.ecip1017_era_rounds(), 2_000_000);
+        assert!(spec.is_byzantium_active_at_block(0));
+        assert!(!spec.is_paris_active_at_block(u64::MAX));
+        assert!(!spec.is_london_active_at_block(u64::MAX));
+        assert!(!spec.is_shanghai_active_at_timestamp(u64::MAX));
+        assert_eq!(spec.ethereum_fork_activation(EthereumHardfork::Dao), ForkCondition::Never);
+        assert!(spec.is_etc_fork_active_at_block(EtcHardfork::Spiral, 9_957_000));
+        assert!(!spec.is_etc_fork_active_at_block(EtcHardfork::Spiral, 9_956_999));
+        assert_eq!(spec.latest_fork_id(), MORDOR.latest_fork_id());
+        assert_eq!(spec.inner.hardforks, MORDOR.inner.hardforks);
+    }
+
+    #[test]
+    fn etc_keys_classic_genesis_matches_the_built_in_spec() {
+        // The file has no `networkId`, `ecip1010PauseBlock` or `ecip1010Length`; the
+        // built-in spec is the reference for what they must default to.
+        let s = format!(r#"{{ "config": {ETC_KEYS_CLASSIC_CONFIG}, "alloc": {{}} }}"#);
+        let spec = EtcChainSpecParser::parse(&s).unwrap();
+        assert_eq!(spec.inner.hardforks, CLASSIC.inner.hardforks);
+        assert_eq!(
+            spec.params,
+            EtcParams {
+                required_block_hashes: BTreeMap::new(),
+                checkpoint: None,
+                checkpoint_ladder: Vec::new(),
+                ..CLASSIC.params.clone()
+            }
+        );
+        assert_eq!(spec.network_id(), CLASSIC_NETWORK_ID);
+        assert_eq!(spec.ecip1010_pause_block(), Some(3_000_000));
+        assert_eq!(spec.ecip1010_length(), Some(2_000_000));
+        assert_eq!(spec.bootnodes(), CLASSIC.bootnodes());
+    }
+
+    #[test]
+    fn etc_keys_mordor_genesis_matches_the_built_in_spec() {
+        let s = format!(r#"{{ "config": {ETC_KEYS_MORDOR_CONFIG},{MORDOR_GENESIS_FIELDS} }}"#);
+        let spec = EtcChainSpecParser::parse(&s).unwrap();
+        assert_eq!(spec.genesis_hash(), MORDOR.genesis_hash());
+        assert_eq!(spec.inner.hardforks, MORDOR.inner.hardforks);
+        assert_eq!(
+            spec.params,
+            EtcParams {
+                required_block_hashes: BTreeMap::new(),
+                checkpoint: None,
+                checkpoint_ladder: Vec::new(),
+                ..MORDOR.params.clone()
+            }
+        );
+        assert_eq!(spec.network_id(), MORDOR_NETWORK_ID);
+        // The bomb is removed at genesis, so ECIP-1010 never applies.
+        assert_eq!(spec.ecip1041_block(), Some(0));
+        assert_eq!(spec.ecip1010_pause_block(), None);
+        assert_eq!(spec.ecip1010_length(), None);
+    }
+
+    #[test]
+    fn the_fork_id_counts_the_bomb_pause_and_its_end() {
+        // Neither is another fork's block here: pause 60, Gotham 70, end 80, ECIP-1041 90.
+        let s = r#"{ "config": { "chainId": 1337, "homesteadBlock": 0, "eip150Block": 0,
+            "dieHardBlock": 50, "ecip1010PauseBlock": 60, "ecip1010Length": 20,
+            "gothamBlock": 70, "ecip1041Block": 90, "atlantisBlock": 100, "ethash": {} },
+            "alloc": {} }"#;
+        let spec = EtcChainSpecParser::parse(s).unwrap();
+        let next = |number| spec.fork_id(&Head { number, ..Default::default() }).next;
+        assert_eq!([50, 60, 70, 80, 90].map(next), [60, 70, 80, 90, 100]);
+    }
+
+    #[test]
+    fn unknown_chain_gets_no_bootnodes() {
+        let s =
+            r#"{ "config": { "chainId": 1337, "byzantiumBlock": 0, "ethash": {} }, "alloc": {} }"#;
+        let spec = EtcChainSpecParser::parse(s).unwrap();
+        assert_eq!(spec.network_id(), 1337);
+        // `Some(empty)` keeps Reth from falling back to the Ethereum mainnet bootnodes.
+        assert_eq!(spec.bootnodes(), Some(Vec::new()));
+        assert!(spec.params.dns_network.is_none());
+        assert_eq!(
+            spec.ethereum_fork_activation(EthereumHardfork::Homestead),
+            ForkCondition::Block(0)
+        );
+        assert_eq!(
+            spec.ethereum_fork_activation(EthereumHardfork::SpuriousDragon),
+            ForkCondition::Block(0)
+        );
+        assert_eq!(spec.etc_fork_activation(EtcHardfork::Defuse), ForkCondition::Block(0));
+        assert_eq!(spec.etc_fork_activation(EtcHardfork::Thanos), ForkCondition::Never);
+    }
+
+    #[test]
+    fn only_the_built_in_networks_have_a_checkpoint() {
+        // The two public networks carry the checkpoint of the release.
+        for (name, spec) in [("classic", &*CLASSIC), ("mordor", &*MORDOR)] {
+            let built_in = EtcChainSpecParser::parse(name).unwrap();
+            assert_eq!(built_in.checkpoint(), spec.checkpoint());
+            let (number, hash) = built_in.checkpoint().expect("the file holds a checkpoint");
+            assert!(number > 0 && !hash.is_zero());
+        }
+        // A genesis file never does, whatever its chain id: it need not be the public network,
+        // and a checkpoint of another chain would exclude every block of it.
+        for chain_id in [61, 63, 1337] {
+            let s = format!(
+                r#"{{ "config": {{ "chainId": {chain_id}, "byzantiumBlock": 0, "ethash": {{}} }}, "alloc": {{}} }}"#
+            );
+            let spec = EtcChainSpecParser::parse(&s).unwrap();
+            assert_eq!(spec.checkpoint(), None, "chain id {chain_id}");
+        }
+    }
+
+    #[test]
+    fn required_blocks_pins_and_checkpoint_are_separate_fields_of_the_spec() {
+        // The spec keeps the pins (`required_block_pins`) and the checkpoint apart; a genesis file
+        // has neither, whatever its chain id. `RequiredBlocks::from_sources` unites them.
+        let pins = |spec: &EtcChainSpec| {
+            spec.params.required_block_hashes.keys().copied().collect::<Vec<u64>>()
+        };
+        assert_eq!(pins(&CLASSIC), [1_920_000, 2_500_000]);
+        assert_eq!(pins(&MORDOR), [840_013, 840_014]);
+        for spec in [&*CLASSIC, &*MORDOR] {
+            let (number, _) = spec.checkpoint().expect("the file holds a checkpoint");
+            assert!(!spec.params.required_block_hashes.contains_key(&number));
+            assert_eq!(spec.required_block_hash(number), None);
+            // The trait's views, which the unified set is built from.
+            assert_eq!(spec.release_checkpoint(), spec.checkpoint());
+            let listed: Vec<u64> =
+                spec.required_block_pins().into_iter().map(|(number, _)| number).collect();
+            assert_eq!(listed, pins(spec));
+            for (number, hash) in spec.required_block_pins() {
+                assert_eq!(spec.required_block_hash(number), Some(hash));
+            }
+        }
+        for chain_id in [61, 63, 1337] {
+            let s = format!(
+                r#"{{ "config": {{ "chainId": {chain_id}, "byzantiumBlock": 0, "ethash": {{}} }}, "alloc": {{}} }}"#
+            );
+            let spec = EtcChainSpecParser::parse(&s).unwrap();
+            assert!(spec.params.required_block_hashes.is_empty(), "chain id {chain_id}");
+            assert!(spec.required_block_pins().is_empty(), "chain id {chain_id}");
+            assert_eq!(spec.release_checkpoint(), None, "chain id {chain_id}");
+            assert_eq!(spec.required_block_hash(1_920_000), None, "chain id {chain_id}");
+        }
+    }
+
+    fn genesis_with_chain_id(chain_id: u64) -> String {
+        format!(
+            r#"{{ "config": {{ "chainId": {chain_id}, "byzantiumBlock": 0, "ethash": {{}} }},
+                 "alloc": {{}} }}"#
+        )
+    }
+
+    #[test]
+    fn a_genesis_with_an_ethereum_chain_id_is_rejected() {
+        // Mainnet, Sepolia, Holesky, Hoodi, and the retired Goerli, Ropsten and Rinkeby.
+        for chain_id in [1, 11_155_111, 17_000, 560_048, 5, 3, 4] {
+            let error = EtcChainSpecParser::parse(&genesis_with_chain_id(chain_id)).unwrap_err();
+            let message = error.to_string();
+            let start = format!("chain id {chain_id} is Ethereum's ");
+            assert!(message.starts_with(&start), "{message}");
+            assert!(message.contains("Ethereum Classic"), "{message}");
+            assert!(message.contains("DNS discovery tree"), "{message}");
+        }
+    }
+
+    #[test]
+    fn the_rule_is_the_dns_tree_of_alloy_chains() {
+        for id in 0..=600_000_u64 {
+            let has_tree = Chain::from_id(id).public_dns_network_protocol().is_some();
+            assert_eq!(ethereum_network(id).is_some(), has_tree, "chain id {id}");
+        }
+        // The ETC chains are not Ethereum's.
+        for id in [crate::CLASSIC_CHAIN_ID, crate::MORDOR_CHAIN_ID] {
+            assert_eq!(ethereum_network(id), None);
+            EtcChainSpecParser::parse(&genesis_with_chain_id(id)).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_private_network_may_reuse_a_named_id_that_has_no_ethereum_infrastructure() {
+        // 1337 is `NamedChain::Dev`: named by `alloy-chains`, no DNS tree, no ERA host, no
+        // snapshots. Optimism (10) and 61_000 (the e2e tests') are not Ethereum networks either.
+        for chain_id in [1337, 10, 61_000] {
+            EtcChainSpecParser::parse(&genesis_with_chain_id(chain_id)).unwrap();
+        }
+        assert!(Chain::from_id(1337).named().is_some());
+    }
+
+    #[test]
+    fn zero_era_rounds_is_rejected() {
+        // `etc_evm::rewards::block_era` divides by the era length from block 1 on.
+        let s = r#"{ "config": { "chainId": 1337, "ecip1017EraRounds": 0, "ethash": {} }, "alloc": {} }"#;
+        let error = EtcChainSpecParser::parse(s).unwrap_err();
+        assert_eq!(error.to_string(), "ecip1017EraRounds must be greater than zero");
+    }
+
+    fn genesis_with_minimum(chain_id: u64, minimum: u64) -> String {
+        format!(
+            r#"{{ "config": {{ "chainId": {chain_id}, "minimumDifficulty": {minimum},
+                 "ethash": {{}} }}, "alloc": {{}} }}"#
+        )
+    }
+
+    #[test]
+    fn minimum_difficulty_absent_is_131072() {
+        let spec = EtcChainSpecParser::parse(&genesis_with_chain_id(1337)).unwrap();
+        assert_eq!(spec.minimum_difficulty(), 131_072);
+    }
+
+    #[test]
+    fn minimum_difficulty_is_read() {
+        let spec = EtcChainSpecParser::parse(&genesis_with_minimum(1337, 16)).unwrap();
+        assert_eq!(spec.minimum_difficulty(), 16);
+        assert_eq!(spec.params.minimum_difficulty, 16);
+    }
+
+    #[test]
+    fn minimum_difficulty_zero_is_refused() {
+        let error = EtcChainSpecParser::parse(&genesis_with_minimum(1337, 0)).unwrap_err();
+        assert_eq!(error.to_string(), "minimumDifficulty must be greater than zero");
+    }
+
+    #[test]
+    fn minimum_difficulty_other_on_chain_61_or_63_is_refused() {
+        for chain_id in [CLASSIC_CHAIN_ID, MORDOR_CHAIN_ID] {
+            let error = EtcChainSpecParser::parse(&genesis_with_minimum(chain_id, 16)).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!("minimumDifficulty must be 131072 on chain id {chain_id}")
+            );
+            let spec = EtcChainSpecParser::parse(&genesis_with_minimum(chain_id, 131_072)).unwrap();
+            assert_eq!(spec.minimum_difficulty(), 131_072);
+        }
+    }
+
+    #[test]
+    fn builtin_specs_report_131072() {
+        assert_eq!(CLASSIC.minimum_difficulty(), 131_072);
+        assert_eq!(MORDOR.minimum_difficulty(), 131_072);
+        assert_eq!(EtcParams::default().minimum_difficulty, 131_072);
+    }
+}

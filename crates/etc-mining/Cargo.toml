@@ -1,0 +1,70 @@
+[package]
+name = "etc-mining"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Ethereum Classic miner infrastructure: block template, work registry, submitWork, mining RPC and the pending block"
+
+[lints]
+workspace = true
+
+[features]
+# Exposes the helpers the tests of this crate and of `etc-node` share.
+test-utils = ["etc-consensus/test-utils"]
+
+[dependencies]
+# local
+etc-chainspec.workspace = true
+etc-consensus.workspace = true
+etc-engine.workspace = true
+etc-etchash.workspace = true
+etc-evm.workspace = true
+etc-sync.workspace = true
+
+# reth
+reth-chain-state.workspace = true
+reth-ethereum-primitives = { workspace = true, features = ["serde"] }
+reth-evm = { workspace = true, features = ["std"] }
+reth-evm-ethereum = { workspace = true, features = ["std"] }
+reth-primitives-traits = { workspace = true, features = ["serde"] }
+reth-provider.workspace = true
+reth-rpc-convert.workspace = true
+reth-storage-api.workspace = true
+reth-tasks.workspace = true
+reth-transaction-pool.workspace = true
+
+# alloy
+alloy-consensus.workspace = true
+alloy-eips.workspace = true
+alloy-primitives.workspace = true
+alloy-rpc-types-eth.workspace = true
+
+# misc
+jsonrpsee.workspace = true
+metrics.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+# `test-utils`: the helpers the unit tests share with the crates below.
+etc-consensus = { workspace = true, features = ["test-utils"] }
+etc-engine = { workspace = true, features = ["test-utils"] }
+etc-etchash = { workspace = true, features = ["test-utils"] }
+etc-sync = { workspace = true, features = ["test-utils"] }
+
+alloy-chains.workspace = true
+alloy-genesis.workspace = true
+alloy-network.workspace = true
+reth-consensus.workspace = true
+reth-db-common.workspace = true
+reth-e2e-test-utils.workspace = true
+reth-provider = { workspace = true, features = ["test-utils"] }
+reth-stages-api.workspace = true
+reth-transaction-pool = { workspace = true, features = ["test-utils"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util", "time"] }

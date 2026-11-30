@@ -1,0 +1,106 @@
+[package]
+name = "etc-node"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Ethereum Classic node assembly for reth's NodeBuilder: node types, component builders and launch"
+
+[lints]
+workspace = true
+
+[features]
+# Exposes what the e2e tests read and wire: the mining service and CPU miner cells, the shared
+# multi-node wiring, a consensus without the content rules and `Default`. Not part of the shipped
+# binary.
+test-utils = ["etc-consensus/test-utils", "etc-sync/test-utils"]
+
+[dependencies]
+# local
+etc-chainspec.workspace = true
+etc-consensus.workspace = true
+etc-cpu-miner.workspace = true
+etc-engine.workspace = true
+etc-etchash.workspace = true
+etc-evm.workspace = true
+etc-mining.workspace = true
+etc-network.workspace = true
+etc-sync.workspace = true
+
+# reth
+reth-chainspec.workspace = true
+reth-cli-commands.workspace = true
+reth-cli-runner.workspace = true
+reth-config.workspace = true
+reth-db.workspace = true
+reth-ethereum-cli.workspace = true
+reth-ethereum-primitives = { workspace = true, features = ["serde"] }
+reth-evm = { workspace = true, features = ["std"] }
+reth-network.workspace = true
+reth-node-api.workspace = true
+reth-node-builder.workspace = true
+reth-node-core.workspace = true
+reth-node-ethereum.workspace = true
+reth-primitives-traits = { workspace = true, features = ["serde"] }
+reth-provider.workspace = true
+reth-prune.workspace = true
+reth-rpc.workspace = true
+reth-rpc-builder.workspace = true
+reth-rpc-convert.workspace = true
+reth-rpc-eth-api.workspace = true
+reth-rpc-eth-types.workspace = true
+reth-rpc-server-types.workspace = true
+reth-tasks.workspace = true
+reth-transaction-pool.workspace = true
+
+# alloy
+alloy-consensus.workspace = true
+alloy-network.workspace = true
+alloy-primitives.workspace = true
+alloy-rpc-types-eth.workspace = true
+
+# misc
+clap.workspace = true
+eyre.workspace = true
+futures.workspace = true
+jsonrpsee.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+# Enables `test-utils` for the integration tests, which see the library without `cfg(test)`.
+etc-node = { workspace = true, features = ["test-utils"] }
+etc-consensus = { workspace = true, features = ["test-utils"] }
+etc-engine = { workspace = true, features = ["test-utils"] }
+etc-etchash = { workspace = true, features = ["test-utils"] }
+etc-sync = { workspace = true, features = ["test-utils"] }
+
+alloy-chains.workspace = true
+alloy-eips.workspace = true
+alloy-genesis.workspace = true
+alloy-provider.workspace = true
+alloy-rlp.workspace = true
+reth-consensus.workspace = true
+reth-db-common.workspace = true
+reth-e2e-test-utils.workspace = true
+reth-engine-primitives.workspace = true
+reth-network-api.workspace = true
+reth-network-p2p.workspace = true
+reth-evm = { workspace = true, features = ["std"] }
+reth-execution-types = { workspace = true, features = ["std"] }
+reth-provider = { workspace = true, features = ["test-utils"] }
+reth-stages-types = { workspace = true, features = ["std"] }
+reth-tracing.workspace = true
+reth-transaction-pool = { workspace = true, features = ["test-utils"] }
+reth-trie.workspace = true
+reth-trie-db.workspace = true
+futures.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "test-util", "time"] }
+
+[[test]]
+name = "e2e"
+path = "tests/e2e/main.rs"

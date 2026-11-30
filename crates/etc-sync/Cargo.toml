@@ -1,0 +1,79 @@
+[package]
+name = "etc-sync"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Ethereum Classic proof-of-work sync: the in-process driver and the engine's backfill"
+
+[lints]
+workspace = true
+
+[features]
+# Exposes `backfill::ForkHold` (stops a fork run, or any run) and `link::LinkRegistry` with
+# `EtcBackfill::for_registry` (several nodes in one process), which the e2e tests of `etc-node` use.
+test-utils = []
+
+[dependencies]
+# local
+etc-chainspec.workspace = true
+etc-consensus.workspace = true
+etc-engine.workspace = true
+etc-evm.workspace = true
+etc-network.workspace = true
+
+# reth
+reth-config.workspace = true
+reth-consensus.workspace = true
+reth-db-api.workspace = true
+reth-downloaders.workspace = true
+reth-engine-primitives = { workspace = true, features = ["std"] }
+reth-engine-tree.workspace = true
+reth-ethereum-primitives = { workspace = true, features = ["serde"] }
+reth-etl.workspace = true
+reth-evm.workspace = true
+reth-network.workspace = true
+reth-network-api.workspace = true
+reth-network-p2p.workspace = true
+reth-node-api.workspace = true
+reth-node-builder.workspace = true
+reth-primitives-traits = { workspace = true, features = ["serde"] }
+reth-provider.workspace = true
+reth-stages.workspace = true
+reth-stages-api.workspace = true
+reth-stages-types = { workspace = true, features = ["std"] }
+reth-static-file.workspace = true
+reth-tasks.workspace = true
+
+# alloy
+alloy-consensus.workspace = true
+alloy-eips.workspace = true
+alloy-primitives.workspace = true
+alloy-rpc-types-engine = { workspace = true, features = ["std"] }
+
+# misc
+eyre.workspace = true
+futures.workspace = true
+schnellru.workspace = true
+thiserror = { workspace = true, features = ["std"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# `test-utils`: the helpers the unit tests share with the crates below.
+etc-consensus = { workspace = true, features = ["test-utils"] }
+etc-engine = { workspace = true, features = ["test-utils"] }
+
+clap.workspace = true
+reth-chainspec.workspace = true
+reth-network-p2p = { workspace = true, features = ["test-utils"] }
+reth-network-peers.workspace = true
+reth-node-core.workspace = true
+reth-provider = { workspace = true, features = ["test-utils"] }
+reth-prune.workspace = true
+reth-storage-errors = { workspace = true, features = ["std"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
+tokio-stream.workspace = true

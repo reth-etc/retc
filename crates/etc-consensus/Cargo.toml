@@ -1,0 +1,61 @@
+[package]
+name = "etc-consensus"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Ethereum Classic proof-of-work consensus (seal rules, difficulty, uncles) for reth"
+
+[lints]
+workspace = true
+
+[dependencies]
+# local
+etc-chainspec.workspace = true
+etc-etchash.workspace = true
+
+# reth
+reth-chainspec.workspace = true
+reth-consensus.workspace = true
+reth-consensus-common.workspace = true
+reth-ethereum-consensus.workspace = true
+reth-ethereum-primitives.workspace = true
+reth-execution-types.workspace = true
+reth-primitives-traits.workspace = true
+
+# alloy
+alloy-consensus.workspace = true
+alloy-eips.workspace = true
+alloy-primitives.workspace = true
+
+# misc
+parking_lot.workspace = true
+schnellru.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+alloy-primitives = { workspace = true, features = ["getrandom"] }
+reth-tracing.workspace = true
+
+[features]
+default = ["std"]
+# Exposes `etc_consensus::test_utils`, the helpers the unit tests of the crates above share.
+test-utils = []
+std = [
+    "alloy-consensus/std",
+    "alloy-eips/std",
+    "alloy-primitives/std",
+    "etc-chainspec/std",
+    "etc-etchash/std",
+    "reth-chainspec/std",
+    "reth-consensus/std",
+    "reth-consensus-common/std",
+    "reth-ethereum-consensus/std",
+    "reth-ethereum-primitives/std",
+    "reth-execution-types/std",
+    "reth-primitives-traits/std",
+    "thiserror/std",
+]
