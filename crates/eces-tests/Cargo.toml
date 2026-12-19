@@ -1,0 +1,81 @@
+[package]
+name = "eces-tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Runs the Ethereum Classic execution specs (ECES) fixtures against Retc's rules"
+publish = false
+
+[lints]
+workspace = true
+
+# Everything is behind `eces-tests`, and so are the test-utils features of Reth's and Retc's
+# crates that it needs: without it this crate has no dependencies and nothing of it reaches another build.
+[features]
+eces-tests = [
+    "dep:alloy-consensus",
+    "dep:alloy-eips",
+    "dep:alloy-genesis",
+    "dep:alloy-primitives",
+    "dep:alloy-rlp",
+    "dep:ef-tests",
+    "dep:etc-chainspec",
+    "dep:etc-consensus",
+    "dep:etc-evm",
+    "dep:evm2",
+    "dep:reth-chainspec",
+    "dep:reth-consensus",
+    "dep:reth-db",
+    "dep:reth-db-common",
+    "dep:reth-ethereum-primitives",
+    "dep:reth-evm",
+    "dep:reth-primitives-traits",
+    "dep:reth-provider",
+    "dep:reth-tasks",
+    "dep:reth-trie",
+    "dep:reth-trie-common",
+    "dep:reth-trie-db",
+    "dep:serde",
+    "dep:serde_json",
+]
+
+[dependencies]
+# local
+etc-chainspec = { workspace = true, optional = true }
+etc-consensus = { workspace = true, optional = true, features = ["test-utils"] }
+etc-evm = { workspace = true, optional = true }
+
+# reth
+ef-tests = { workspace = true, optional = true }
+reth-chainspec = { workspace = true, optional = true }
+reth-consensus = { workspace = true, optional = true }
+reth-db = { workspace = true, optional = true, features = ["mdbx", "test-utils", "disable-lock"] }
+reth-db-common = { workspace = true, optional = true }
+reth-ethereum-primitives = { workspace = true, optional = true }
+reth-evm = { workspace = true, optional = true }
+reth-primitives-traits = { workspace = true, optional = true }
+reth-provider = { workspace = true, optional = true, features = ["test-utils"] }
+reth-tasks = { workspace = true, optional = true }
+reth-trie = { workspace = true, optional = true }
+reth-trie-common = { workspace = true, optional = true }
+reth-trie-db = { workspace = true, optional = true }
+
+# alloy
+alloy-consensus = { workspace = true, optional = true }
+alloy-eips = { workspace = true, optional = true }
+alloy-genesis = { workspace = true, optional = true }
+alloy-primitives = { workspace = true, optional = true }
+alloy-rlp = { workspace = true, optional = true }
+
+# evm2, the EVM under Reth
+evm2 = { workspace = true, optional = true, features = ["block"] }
+
+# misc
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true, features = ["std"] }
+
+[dev-dependencies]
+reth-tracing.workspace = true

@@ -11,9 +11,10 @@
 # `reth-rev` holds `<tag> <commit sha>`, for example `v2.11.0 b9abbcc1...`. Exits non-zero, with
 # the reason, when
 #   * reth-rev is not a tag and a full 40-hex commit SHA,
-#   * a `reth-*` entry of Cargo.toml is not a git dependency on paradigmxyz/reth at that tag
-#     (a `path` dependency, another tag or a branch), or there is none,
-#   * a workspace member's Cargo.toml names a Reth dependency by anything but `workspace = true`, or
+#   * a `reth-*` or `ef-tests` entry of Cargo.toml is not a git dependency on paradigmxyz/reth at
+#     that tag (a `path` dependency, another tag or a branch), or there is none,
+#   * a workspace member's Cargo.toml names a Reth dependency (`ef-tests` included) by anything
+#     but `workspace = true`, or
 #   * Cargo.lock resolves Reth to anything but that tag at that commit.
 #
 # To move to another release: put its tag and commit in reth-rev, change the tag in Cargo.toml,
@@ -38,9 +39,10 @@ read -r tag sha extra < reth-rev || true
 repo="https://github.com/paradigmxyz/reth"
 
 # Every `reth-*` entry of [workspace.dependencies] that is not the crates.io one (`version = ...`,
-# patched to reth-core in Cargo.toml) must read `git = "<repo>", tag = "<tag>"`.
+# patched to reth-core in Cargo.toml), and `ef-tests` (Reth's fixture runner), must read
+# `git = "<repo>", tag = "<tag>"`.
 entries="$(awk '/^\[/ { in_deps = ($0 == "[workspace.dependencies]") } in_deps' Cargo.toml |
-  grep -E '^reth-[a-z0-9-]+ *= *\{' | grep -v 'version *=' || true)"
+  grep -E '^(reth-[a-z0-9-]+|ef-tests) *= *\{' | grep -v 'version *=' || true)"
 [[ -n "$entries" ]] || fail "Cargo.toml has no Reth dependency"
 bad="$(grep -v -F "git = \"$repo\", tag = \"$tag\"" <<< "$entries" || true)"
 if [[ -n "$bad" ]]; then
@@ -50,7 +52,7 @@ fi
 
 # The members take Reth from the workspace table, never with a version, path, git or tag of
 # their own.
-members="$(grep -E '^reth-[a-z0-9-]+ *=' crates/*/Cargo.toml bin/*/Cargo.toml |
+members="$(grep -E '^(reth-[a-z0-9-]+|ef-tests) *=' crates/*/Cargo.toml bin/*/Cargo.toml |
   grep -v 'workspace *= *true' || true)"
 if [[ -n "$members" ]]; then
   echo "$members" >&2

@@ -1,2 +1,4 @@
 target/
 .idea/
+crates/eces-tests/eces-fixtures/
+crates/eces-tests/eces-fixtures.partial/

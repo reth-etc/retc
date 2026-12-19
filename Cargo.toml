@@ -10,6 +10,7 @@ exclude = [".github/"]
 [workspace]
 members = [
     "bin/retc/",
+    "crates/eces-tests/",
     "crates/etc-chainspec/",
     "crates/etc-consensus/",
     "crates/etc-cpu-miner/",
@@ -21,6 +22,7 @@ members = [
     "crates/etc-node/",
     "crates/etc-sync/",
 ]
+# `eces-tests` is a member, not a default member: `cargo build` at the root builds the binary only.
 default-members = [
     "bin/retc/",
     "crates/etc-chainspec/",
@@ -242,6 +244,8 @@ reth-transaction-pool = { git = "https://github.com/paradigmxyz/reth", tag = "v2
 reth-trie-common = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
 reth-trie = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
 reth-trie-db = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
+# The fixture runner of Reth's own tests, of the same release; only `eces-tests` uses it.
+ef-tests = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
 
 # evm2 (same revision and patch as Reth, see `[patch]` below).
 evm2 = { git = "https://github.com/alloy-rs/evm2", rev = "66687c18b34d3bdbb899f5eb7605070615c03475", default-features = false }

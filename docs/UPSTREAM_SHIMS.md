@@ -2,7 +2,7 @@
 
 Retc runs on unmodified Reth. Where Reth has no extension point for what a proof-of-work chain needs, Retc carries a shim; this document lists each one and the upstream change that would let Retc delete it.
 
-Each section is drafted as a GitHub issue against `paradigmxyz/reth` (one is against `alloy-rs/evm2`). All are generic extension points motivated by a proof-of-work, pre-merge-only chain; none adds ETC-specific code to Reth, and none is a blocker, since every item has a working out-of-tree workaround. File paths and line numbers refer to the Reth release [v2.11.0](https://github.com/paradigmxyz/reth/tree/v2.11.0) (`b9abbcc1b9`), the one Retc builds against, and, for evm2, to the revision it pins (`66687c18b3`).
+Each section is drafted as a GitHub issue against `paradigmxyz/reth` (two are against `alloy-rs/evm2`). All are generic extension points motivated by a proof-of-work, pre-merge-only chain; none adds ETC-specific code to Reth, and none is a blocker, since every item has a working out-of-tree workaround. File paths and line numbers refer to the Reth release [v2.11.0](https://github.com/paradigmxyz/reth/tree/v2.11.0) (`b9abbcc1b9`), the one Retc builds against, and, for evm2, to the revision it pins (`66687c18b3`).
 
 ---
 
@@ -32,8 +32,10 @@ None of these changes has been proposed yet, so Retc carries the code that stand
 | 13. Latest valid hash with a proof-of-work parent | inline in `crates/etc-sync/src/driver/condemned.rs` (`Condemned`) | about 60 |
 | 14. Keep validated bodies on a bad-block unwind | none: the backfill downloads them again | 0 |
 | 15. Block source for the request handler | `crates/etc-network/src/shim/side_blocks.rs`, and `start_network` in `crates/etc-network/src/network.rs` (Reth's version fixes the handler) | 157 (123) for the module; `start_network` adds about 57, not counted below |
+| 16. evm2 storage wipe on creation | none: the ECES fixtures it affects, blockchain and state tests, are expected failures in `crates/eces-tests/src/known.rs` (`KnownFailure`, test code) | 0 |
 | not listed: structured invalid-payload answer | `crates/etc-consensus/src/shim/engine_error.rs` | 51 (33) |
 | **Total, modules** | | **1322 (991)** |
+| not listed: generic `run_case` in `ef-tests` | `crates/eces-tests/src/shim/run_case.rs` (test code, not shipped in the binary, not counted in the total) | 446 (362) |
 
 Item 9 is test-only: the retry is about 25 lines of test code (`a_far_chain_survives_a_restart_between_chunks`), not counted in the total.
 
@@ -365,7 +367,20 @@ or a `request_handler` hook on `start_network_with_policies`. The engine tree al
 
 ---
 
+## 16. evm2: report the storage wipe of a creation over an account with storage
+
+**Problem.** (Against `alloy-rs/evm2`, filed as [alloy-rs/evm2#1288](https://github.com/alloy-rs/evm2/issues/1288).) A CREATE can land on an account that has storage but a zero nonce and no code; the collision check looks at nonce and code only, so the account is replaced. Inside the block the old storage is gone (`mark_created_discarding_storage`, `crates/evm2/src/evm/state/mod.rs:794`: unloaded slots read as zero), but the wipe never reaches the consumer: `CacheDB::commit` treats it as a wipe (`crates/evm2/src/evm/db/cache.rs:165-167`) without emitting `storage_wipe` on the state stream (`crates/evm2/src/evm/state/stream.rs:80-82`), and `BlockState` records the account as `InMemoryChange` with `storage_was_destroyed` false (`crates/evm2/src/block/state.rs:96-119`). The exported bundle keeps the old slots, so Reth's plain state, hashed state and trie keep them and the state root differs from the one the block executed against.
+
+**Proposed API.** None: emit the wipe, so the account is `DestroyedChanged` and `to_plain_state` has `wipe_storage` set. The issue has a failing test for `crates/evm2/src/block/ethereum/tests.rs`.
+
+**Affected files.** `crates/evm2/src/evm/state/mod.rs` (`finalize_transaction_`), `crates/evm2/src/evm/state/stream.rs`, `crates/evm2/src/block/state.rs`.
+
+**In Retc today.** No shim and no code in the node: the case cannot arise on Ethereum Classic mainnet or Mordor in practice ([known limitations](architecture/README.md#known-limitations)). 206 blockchain cases and 182 state test entries of the ECES fixtures hit it and fail with a state root mismatch; `KnownFailure::StorageDroppedOnCreation` in `crates/eces-tests/src/known.rs` expects exactly that, found from the fixture alone (an account of the pre state with a zero nonce, no code and a slot the final state lacks), and confirms it by the state root the run gets once that account's storage is wiped. To remove: when the pinned evm2 revision has the fix, delete that variant, its arms, `dropped_storage` and `StateRootMismatch::if_wiped` with what computes it; the run then fails on every such case until the variant is gone.
+
+---
+
 ## Shims with no item above
 
 * **A structured answer for an invalid payload.** The engine answers `INVALID` with the `Display` string of the consensus error alone, although Reth's tree does not cache a transient error as invalid, so the driver recovers the classification by parsing the string back (`crates/etc-consensus/src/shim/engine_error.rs`, `is_transient_validation_error`; its header has the removal steps). Nothing is proposed for it.
+* **A generic `run_case` in Reth's `ef-tests`.** The blockchain-test runner of `ef-tests` (`testing/ef-tests/src/cases/blockchain_test.rs`) takes its chain spec from the closed Ethereum enum `ForkSpec` (`src/models.rs`, the `network` of `BlockchainTest`) and hardwires `EthEvmConfig` and `EthBeaconConsensus` in `run_case` and `pre_execution_checks`, so a chain with other forks, another EVM or another consensus cannot run the same fixtures. Ask: make `BlockchainTest` and `run_case` generic over the network type, the chain spec, the EVM config and the consensus (a trait that supplies them), with Ethereum's as the default, so that `ef-tests` also serves other chains. Downstream, `eces-tests` reuses `Case`, `Suite`, the result reporting and the fixture models of `ef-tests` and keeps a copy of `run_case` (`crates/eces-tests/src/shim/run_case.rs`) and a `BlockchainTest` with Retc's own network type (`crates/eces-tests/src/blockchain.rs`). The copy also checks what Reth's does not: the genesis block, the receipts of each block and the reason of each refusal, and it runs the blocks after an invalid one and holds each block to its known failure, if any. To remove: delete the module and call the generic `run_case` from `BlockchainTest::run`, once it checks the same.
 * **Empty bodies answers.** Reth's bodies downloader reports a peer for an empty answer, which bans an honest peer that lacks a fork's bodies; `ExcuseEmpty` (`crates/etc-network/src/excuse_empty.rs`, installed by `EtcNetwork::fetch_client`) drops that report. Nothing is proposed for it.

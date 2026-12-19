@@ -14,6 +14,7 @@ Retc is larger than the ETC plugins for other Ethereum clients, which add one to
 
 * [Status](#status)
 * [Building](#building)
+* [Tests](#tests)
 * [Running a node](#running-a-node)
 * [Mining](#mining)
 * [Data directory and logs](#data-directory-and-logs)
@@ -58,6 +59,28 @@ cargo test -p etc-node --test e2e
 ```
 
 The Etchash tests generate the real epoch caches (16.8 MB for epoch 0, 42 MB for epoch 195) and check ETC mainnet blocks 1 and 11,700,000; the dev profile builds `etc-etchash`, `etc-consensus` and `sha3` with optimisations so that they take a few seconds.
+
+## Tests
+
+`cargo test --workspace` runs the unit tests, the recorded `evm t8n` replays and the end-to-end tests. CI also runs the Ethereum Classic execution specs (ECES) fixtures, from [classix-dev/ethereum-classic-execution-specs](https://github.com/classix-dev/ethereum-classic-execution-specs), the way Reth runs the Ethereum Foundation fixtures. `eces-rev` pins the release (`tests@v0.1.0`) and the SHA-256 of its `fixtures.tar.gz`. The `eces-tests` crate (`crates/eces-tests`, behind its `eces-tests` feature, so `cargo test --workspace` skips it) uses the runner and fixture models of Reth's `ef-tests` crate and runs:
+
+* the `blockchain_tests` of every fork from Frontier to Spiral and of every transition between two forks (`GasRepriceToDieHardAt5`), the ommer tests included: each case starts from its genesis block (hash, encoding and state root checked) in a fresh Reth test database, and each block goes through `EtcConsensus`, `EtcEvmConfig` and the state root check, with its receipts compared. A valid block is written; an invalid one must be refused for the reason its `expectException` names, and the blocks after it run on the last valid one. The last block hash and the final state are compared at the end. The fixtures have no proof of work, so the seal check is off (the test-only `SealCheckPolicy::Off`, uncles included); every other rule runs, senders are recovered unchecked as the node's pipeline does (so `EtcConsensus` is what refuses a high `s` from Homestead), and an unknown network name fails the test;
+* the `difficulty_tests`, against the difficulty formula with the mainnet schedule;
+* the `state_tests`: each post entry of each fork runs its transaction (checked against the fixture's template) over the pre state through the same steps as the transaction tests, without the miner reward of the block (a state test has the fees alone), and the state root, logs hash and receipt are compared with the fixture's. A refused transaction must be refused for the reason of its `expectException` and leave the state as it was;
+* the `transaction_tests`: each transaction goes through the steps a node takes for one in a block (decoding, sender recovery as the fork says, `EtcEvmConfig`'s block executor over a state where it can run, and the content rules of `EtcConsensus`), and is either accepted, with the sender, hash and intrinsic gas of the fixture, or refused for the reason the fixture names. A decoding error stands for the exceptions of its kind (a leading zero for each `RLP_LEADING_ZEROS_*` the fixtures name), as it does not say which field it is in.
+
+The fixtures must be the release `eces-rev` pins, in the four known formats; every fixture directory must be there and hold fixtures, each fixture's network must be its directory's, a test without entries fails, and a fixture with an unknown network or field fails to load. A block or state test entry with a known cause of failure is expected to fail, not skipped: it still runs, must fail in exactly that way, and fails the test if it passes or fails otherwise, so a fix of the cause shows up as a test to clean up. The cause is found per block, at the block's own number, and the checks after it still run: the receipts, the later blocks, the last block hash and the final state. The run prints how many cases or entries each reason covers per fork directory (`KnownFailure` in `crates/eces-tests/src/known.rs`; the lines show with `cargo test` even when the tests pass). Today there are three reasons:
+
+* six `eth_frontier` `invalid_header` cases from Frontier to Defuse Difficulty Bomb that expect an invalid receipts root, which Retc does not verify before Atlantis;
+* 206 blockchain cases and 182 state test entries whose creation lands on an account with storage, nonce 0 and no code, where evm2 drops the storage without reporting it ([known limitations](docs/architecture/README.md#known-limitations), [evm2 issue](https://github.com/alloy-rs/evm2/issues/1288)): the state root must differ, and be the fixture's once that storage is wiped; a blockchain case then goes on with the wiped state, so its later blocks and final state are checked;
+* 13 blockchain cases and 13 state test entries with a gas price above 2^128, which alloy's `u128` transaction types cannot hold, so they are refused for an overflow when decoding instead of for lack of funds (no balance that large can exist on Ethereum Classic).
+
+```sh
+scripts/fetch-eces-tests.sh        # checks the SHA-256 and extracts into crates/eces-tests/eces-fixtures
+cargo test --release -p eces-tests --features eces-tests
+```
+
+Each case creates and deletes a Reth test database (about 106,000 blockchain cases), so run with `TMPDIR` on tmpfs or a RAM disk, as CI does; on a disk the syncs of that many databases take hours. To move to another release, change `eces-rev` and run the script again.
 
 ## Running a node
 
@@ -199,7 +222,9 @@ crates/etc-sync/           PoW driver, chunked backfill, the link between them, 
 crates/etc-mining/         templates, work, submission, mining RPC, pending block (depends on etc-sync)
 crates/etc-cpu-miner/      the built-in CPU miner (depends on etc-mining, etc-etchash only)
 crates/etc-node/           EtcNode, component builders, eth API, subcommands, launch, e2e tests (depends on all of the above)
-scripts/                   update-checkpoint.sh, check-reth-rev.sh
+crates/eces-tests/         the ECES fixture runner (feature `eces-tests`), see Tests
+scripts/                   update-checkpoint.sh, check-reth-rev.sh, fetch-eces-tests.sh
+eces-rev                   the pinned ECES fixtures release and its SHA-256
 docs/architecture/         what the code cannot say: sync, cheap-chain, the architecture map
 docs/UPSTREAM_SHIMS.md     the shims for lack of a Reth extension point, and the upstream change for each
 ```
