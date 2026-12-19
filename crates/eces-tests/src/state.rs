@@ -10,9 +10,10 @@ use crate::{
     panic_message, Fork, Format, Network, Outcome,
 };
 use alloy_consensus::Transaction as _;
-use alloy_eips::eip2930::AccessList;
+use alloy_eips::{eip2930::AccessList, eip7702::SignedAuthorization};
 use alloy_primitives::{Address, Bytes, B256, U256};
 use ef_tests::models::State as FixtureState;
+use etc_chainspec::EtcHardforks as _;
 use reth_chainspec::EthereumHardforks;
 use reth_ethereum_primitives::TransactionSigned;
 use reth_primitives_traits::Recovered;
@@ -36,6 +37,8 @@ pub struct Env {
     pub current_timestamp: U256,
     /// Block difficulty.
     pub current_difficulty: U256,
+    /// Block base fee, from Wasp.
+    pub current_base_fee: Option<U256>,
 }
 
 /// The fields of the transaction that the indexes of a post entry choose among. The signed
@@ -68,10 +71,47 @@ pub struct Template {
     pub sender: Address,
     /// The sender's key; the recovered sender is checked instead.
     pub secret_key: Option<IgnoredAny>,
+    /// The authorizations of a set code transaction.
+    pub authorization_list: Option<Vec<Authorization>>,
     /// Blob fields of a blob transaction, which every fork of Ethereum Classic refuses.
     pub max_fee_per_blob_gas: Option<IgnoredAny>,
     /// See `max_fee_per_blob_gas`.
     pub blob_versioned_hashes: Option<IgnoredAny>,
+}
+
+/// An authorization of a set code transaction.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Authorization {
+    /// Chain id.
+    pub chain_id: U256,
+    /// The delegate.
+    pub address: Address,
+    /// The authority's nonce.
+    pub nonce: U256,
+    /// Signature parity, again as `v`.
+    pub y_parity: U256,
+    /// See `y_parity`.
+    pub v: U256,
+    /// Signature `r`.
+    pub r: U256,
+    /// Signature `s`.
+    pub s: U256,
+    /// The authority, which the authorization's signature recovers.
+    pub signer: Option<Address>,
+}
+
+impl Authorization {
+    /// Whether `signed` is this authorization.
+    fn is(&self, signed: &SignedAuthorization) -> bool {
+        self.chain_id == signed.chain_id &&
+            self.address == signed.address &&
+            self.nonce == U256::from(signed.nonce) &&
+            self.y_parity == U256::from(signed.y_parity()) &&
+            self.v == self.y_parity &&
+            self.r == signed.r() &&
+            self.s == signed.s()
+    }
 }
 
 fn optional_address<'de, D: Deserializer<'de>>(
@@ -159,33 +199,61 @@ impl Format for StateTests {
             }
             for (fork, posts) in &test.post {
                 let name = format!("{name} ({fork})");
-                if let Err(err) = in_directory(fork.name(), network) {
-                    results.push((name.clone(), Err(err)));
+                match directory_network(test, *fork, network) {
+                    Ok(network) => results.extend(
+                        posts.iter().map(|post| (name.clone(), run_entry(test, network, post))),
+                    ),
+                    Err(err) => results.push((name.clone(), Err(err))),
                 }
-                results
-                    .extend(posts.iter().map(|post| (name.clone(), run_entry(test, *fork, post))));
             }
         }
         results
     }
 }
 
+/// The network of the directory `for_<directory>`, whose fork at the test's block must be `fork`:
+/// a transition directory holds the tests of either fork it has.
+fn directory_network(test: &StateTest, fork: Fork, directory: &str) -> Result<Network, String> {
+    in_directory(fork.name(), directory).or_else(|err| {
+        let network = Network::from_directory(directory).ok_or(err)?;
+        let number = block_env(&test.env)?.number;
+        let active = network.fork_at(number);
+        if active == fork {
+            Ok(())
+        } else {
+            Err(format!(
+                "block {number} of the directory for_{directory} is in {active}, not {fork}"
+            ))
+        }
+    })?;
+    Ok(Network::from_directory(directory).unwrap_or(Network::Fork(fork)))
+}
+
 /// Runs an entry and holds the outcome to the fixture, or to its known failure.
-fn run_entry(test: &StateTest, fork: Fork, post: &Post) -> Outcome {
+fn run_entry(test: &StateTest, network: Network, post: &Post) -> Outcome {
     let template = &test.transaction;
     let known = if !known::dropped_storage(&test.pre, &post.state).is_empty() {
         Some(KnownFailure::StorageDroppedOnCreation)
-    } else if known::above_u128([
-        template.gas_price,
-        template.max_fee_per_gas,
-        template.max_priority_fee_per_gas,
-    ]) {
+    } else if !known::names_price_overflow(post.expect_exception.as_deref()) &&
+        known::above_u128([
+            template.gas_price,
+            template.max_fee_per_gas,
+            template.max_priority_fee_per_gas,
+        ])
+    {
         Some(KnownFailure::GasPriceAboveU128)
+    } else if known::empty_authorizations_on_another_chain(
+        template.authorization_list.as_ref().map(Vec::len),
+        template.chain_id,
+        CHAIN_ID,
+        post.expect_exception.as_deref(),
+    ) {
+        Some(KnownFailure::EmptyAuthorizationListBeforeChainId)
     } else {
         None
     };
-    let outcome =
-        catch_unwind(AssertUnwindSafe(|| check_entry(test, fork, post))).unwrap_or_else(|panic| {
+    let outcome = catch_unwind(AssertUnwindSafe(|| check_entry(test, network, post)))
+        .unwrap_or_else(|panic| {
             Err(Failure::Differs(format!("panicked: {}", panic_message(&*panic))))
         });
     Ok(match KnownFailure::check(known, outcome)? {
@@ -194,8 +262,8 @@ fn run_entry(test: &StateTest, fork: Fork, post: &Post) -> Outcome {
     })
 }
 
-/// Runs the entry as a node of `fork` does and compares the outcome with the fixture.
-fn check_entry(test: &StateTest, fork: Fork, post: &Post) -> Result<(), Failure> {
+/// Runs the entry as a node of `network` does and compares the outcome with the fixture.
+fn check_entry(test: &StateTest, network: Network, post: &Post) -> Result<(), Failure> {
     let differs = |message: String| Failure::Differs(message);
     if test.config.chainid != U256::from(CHAIN_ID) {
         return Err(differs(format!("the chain id is {}, not {CHAIN_ID}", test.config.chainid)));
@@ -208,6 +276,10 @@ fn check_entry(test: &StateTest, fork: Fork, post: &Post) -> Result<(), Failure>
         )));
     }
     let env = block_env(&test.env).map_err(differs)?;
+    let base_fee = network.chain_spec().is_wasp_active_at_block(env.number).then_some(0);
+    if env.base_fee != base_fee {
+        return Err(differs(format!("the base fee is {:?}, not {base_fee:?}", env.base_fee)));
+    }
     let pre = exec::state(&test.pre).map_err(differs)?;
     if post.expect_exception.is_some() {
         // A refused transaction leaves the state as it was, and no logs or receipt.
@@ -217,7 +289,6 @@ fn check_entry(test: &StateTest, fork: Fork, post: &Post) -> Result<(), Failure>
         }
     }
 
-    let network = Network::Fork(fork);
     let decoded = exec::decode(network, env.number, &post.txbytes);
     if let Ok(transaction) = &decoded {
         check_template(test, post, transaction).map_err(differs)?;
@@ -293,6 +364,16 @@ fn check_template(
         ("recipient", tx.to() == template.to),
         ("chain id", tx.chain_id().map(U256::from) == template.chain_id),
         ("access list", tx.access_list() == access_list.as_ref()),
+        (
+            "authorization list",
+            match (tx.authorization_list(), &template.authorization_list) {
+                (Some(signed), Some(list)) => {
+                    signed.len() == list.len() &&
+                        signed.iter().zip(list).all(|(signed, entry)| entry.is(signed))
+                }
+                (signed, list) => signed.is_none() && list.is_none(),
+            },
+        ),
         ("gas price", tx.gas_price().map(u256) == template.gas_price),
         ("fee cap", caps == template.max_fee_per_gas),
         (
@@ -319,6 +400,7 @@ fn block_env(env: &Env) -> Result<BlockEnv, String> {
         difficulty: env.current_difficulty,
         gas_limit: small("gas limit", env.current_gas_limit)?,
         timestamp: small("timestamp", env.current_timestamp)?,
+        base_fee: env.current_base_fee.map(|fee| small("base fee", fee)).transpose()?,
     })
 }
 

@@ -9,8 +9,12 @@ use crate::{
 };
 use alloy_consensus::Transaction as _;
 use alloy_primitives::{Address, Bytes, B256, U256};
+use etc_chainspec::EtcHardforks as _;
 use etc_evm::spec::etc_version_at_block;
-use evm2::ethereum::intrinsic_and_floor_gas;
+use evm2::{
+    ethereum::{eip7702::eip7702_authorization_gas, intrinsic_and_floor_gas},
+    EvmFeatures,
+};
 use reth_ethereum_primitives::TransactionSigned;
 use reth_primitives_traits::Recovered;
 use serde::Deserialize;
@@ -106,6 +110,7 @@ fn execute(
         difficulty: U256::from(0x20000),
         gas_limit: u64::MAX,
         timestamp: 1_000,
+        base_fee: network.chain_spec().is_wasp_active_at_block(BLOCK_NUMBER).then_some(0),
     };
     exec::execute(network, &env, &pre, transaction).map(|executed| executed.transaction)
 }
@@ -141,6 +146,12 @@ fn intrinsic_gas(network: Network, transaction: &Recovered<TransactionSigned>) -
     let (accounts, keys) = transaction.access_list().map_or((0, 0), |list| {
         (list.len() as u64, list.iter().map(|item| item.storage_keys.len() as u64).sum())
     });
+    let authorizations = match transaction.authorization_list() {
+        Some(list) if version.feature(EvmFeatures::EIP7702) => {
+            eip7702_authorization_gas(&version, list.len())
+        }
+        _ => 0,
+    };
     intrinsic_and_floor_gas(
         &version,
         transaction.signer(),
@@ -150,5 +161,5 @@ fn intrinsic_gas(network: Network, transaction: &Recovered<TransactionSigned>) -
         keys,
         transaction.value(),
     )
-    .0
+    .0 + authorizations
 }

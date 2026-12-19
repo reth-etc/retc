@@ -124,6 +124,10 @@ pub fn run_case(case: &BlockchainTest) -> Result<Vec<KnownFailure>, String> {
             confirmed.push(KnownFailure::StorageDroppedOnCreation);
             wiped.clear();
         }
+        // An account the block deletes (EIP-161, a self-destruct) loses its storage as it should.
+        wiped.retain(|address| {
+            executed.output.state.state.get(address).is_none_or(|account| !account.was_destroyed())
+        });
         commit(&provider, &block, executed).map_err(|err| at(&err))?;
         parent = block;
     }
@@ -341,17 +345,20 @@ fn decode_block(
                     Err(alloy_rlp::Error::UnexpectedLength)
                 }
             })
-            .map_err(|err| {
-                Rejection::Decode(transaction_error(rlp).unwrap_or(Eip2718Error::RlpError(err)))
+            .map_err(|err| match exec::header_error(rlp) {
+                Some(err) => Rejection::HeaderDecode(err),
+                None => {
+                    transaction_error(rlp).unwrap_or(Rejection::Decode(Eip2718Error::RlpError(err)))
+                }
             })?;
     let homestead = chain_spec.is_homestead_active_at_block(number);
     if homestead { decoded.try_recover() } else { decoded.try_recover_unchecked() }
         .map_err(|_| Rejection::Recovery(alloy_consensus::crypto::RecoveryError::new()))
 }
 
-/// The decoding error of the first transaction of the block `rlp` that does not decode: the
+/// The decoding refusal of the first transaction of the block `rlp` that does not decode: the
 /// block's own error does not say what is wrong with it.
-fn transaction_error(mut rlp: &[u8]) -> Option<Eip2718Error> {
+fn transaction_error(mut rlp: &[u8]) -> Option<Rejection> {
     use alloy_rlp::Header as Item;
     // The block, its header and its transactions are lists.
     let list = |rlp: &mut &[u8]| Item::decode(rlp).ok().filter(|item| item.list);
@@ -370,8 +377,10 @@ fn transaction_error(mut rlp: &[u8]) -> Option<Eip2718Error> {
             transactions.get(..item.payload_length)?
         };
         transactions = transactions.get(item.payload_length..)?;
-        if let Err(Rejection::Decode(err)) = exec::decode_transaction(bytes) {
-            return Some(err);
+        if let Err(rejection @ (Rejection::Decode(_) | Rejection::SetCode { .. })) =
+            exec::decode_transaction(bytes)
+        {
+            return Some(rejection);
         }
     }
     None
@@ -456,7 +465,10 @@ mod tests {
         // A block with an empty header and a legacy transaction whose nonce has a leading zero.
         let block = [0xc6, 0xc0, 0xc4, 0xc3, 0x82, 0x00, 0x01];
         let err = transaction_error(&block);
-        assert!(matches!(err, Some(Eip2718Error::RlpError(alloy_rlp::Error::LeadingZero))));
+        assert!(matches!(
+            err,
+            Some(Rejection::Decode(Eip2718Error::RlpError(alloy_rlp::Error::LeadingZero)))
+        ));
         // The same with a string for the block, the header or the transactions.
         for (index, string) in [(0, 0x86), (1, 0x80), (2, 0x84)] {
             let mut bytes = block;

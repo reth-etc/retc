@@ -50,6 +50,11 @@ fn forks() -> impl Iterator<Item = String> {
     Fork::ALL.into_iter().map(|fork| fork.to_string())
 }
 
+/// The forks mainnet schedules: Wasp, which it does not, has no difficulty tests.
+fn mainnet_forks() -> impl Iterator<Item = String> {
+    Fork::ALL.into_iter().filter(|fork| *fork < Fork::Wasp).map(|fork| fork.to_string())
+}
+
 #[test]
 fn blockchain_tests() {
     run::<BlockchainTests>("blockchain_tests", Network::all().map(|network| network.to_string()));
@@ -57,7 +62,9 @@ fn blockchain_tests() {
 
 #[test]
 fn state_tests() {
-    run::<StateTests>("state_tests", forks());
+    // The state tests of the transition into Wasp are those at its Spiral side.
+    let transition = Network::Transition { from: Fork::Spiral, to: Fork::Wasp };
+    run::<StateTests>("state_tests", forks().chain([transition.to_string()]));
 }
 
 #[test]
@@ -67,5 +74,5 @@ fn transaction_tests() {
 
 #[test]
 fn difficulty_tests() {
-    run::<DifficultyTests>("difficulty_tests", forks());
+    run::<DifficultyTests>("difficulty_tests", mainnet_forks());
 }
