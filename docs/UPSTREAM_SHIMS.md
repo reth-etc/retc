@@ -2,7 +2,7 @@
 
 Retc runs on unmodified Reth. Where Reth has no extension point for what a proof-of-work chain needs, Retc carries a shim; this document lists each one and the upstream change that would let Retc delete it.
 
-Each section is drafted as a GitHub issue against `paradigmxyz/reth` (two are against `alloy-rs/evm2`). All are generic extension points motivated by a proof-of-work, pre-merge-only chain; none adds ETC-specific code to Reth, and none is a blocker, since every item has a working out-of-tree workaround. File paths and line numbers refer to the Reth release [v2.11.0](https://github.com/paradigmxyz/reth/tree/v2.11.0) (`b9abbcc1b9`), the one Retc builds against, and, for evm2, to the revision it pins (`66687c18b3`).
+Each section is drafted as a GitHub issue against `paradigmxyz/reth` (two are against `alloy-rs/evm2`, one against `alloy-rs/alloy`). All are generic extension points motivated by a proof-of-work, pre-merge-only chain, except item 17, a missing alias of an EIP's field name; none adds ETC-specific code to Reth, and none is a blocker, since every item has a working out-of-tree workaround. File paths and line numbers refer to the Reth release [v2.11.0](https://github.com/paradigmxyz/reth/tree/v2.11.0) (`b9abbcc1b9`), the one Retc builds against, and, for evm2, to the revision it pins (`66687c18b3`).
 
 ---
 
@@ -33,6 +33,7 @@ None of these changes has been proposed yet, so Retc carries the code that stand
 | 14. Keep validated bodies on a bad-block unwind | none: the backfill downloads them again | 0 |
 | 15. Block source for the request handler | `crates/etc-network/src/shim/side_blocks.rs`, and `start_network` in `crates/etc-network/src/network.rs` (Reth's version fixes the handler) | 157 (123) for the module; `start_network` adds about 57, not counted below |
 | 16. evm2 storage wipe on creation | none: the ECES fixtures it affects, blockchain and state tests, are expected failures in `crates/eces-tests/src/known.rs` (`KnownFailure`, test code) | 0 |
+| 17. alloy `mixhash` alias | inline in `crates/etc-chainspec/src/genesis_format.rs` (`read_mixhash`) and `read_genesis` with its call in `parser.rs` | about 20 |
 | not listed: structured invalid-payload answer | `crates/etc-consensus/src/shim/engine_error.rs` | 51 (33) |
 | **Total, modules** | | **1322 (991)** |
 | not listed: generic `run_case` in `ef-tests` | `crates/eces-tests/src/shim/run_case.rs` (test code, not shipped in the binary, not counted in the total) | 446 (362) |
@@ -376,6 +377,18 @@ or a `request_handler` hook on `start_network_with_policies`. The engine tree al
 **Affected files.** `crates/evm2/src/evm/state/mod.rs` (`finalize_transaction_`), `crates/evm2/src/evm/state/stream.rs`, `crates/evm2/src/block/state.rs`.
 
 **In Retc today.** No shim and no code in the node: the case cannot arise on Ethereum Classic mainnet or Mordor in practice ([known limitations](architecture/README.md#known-limitations)). 206 blockchain cases and 182 state test entries of the ECES fixtures hit it and fail with a state root mismatch; `KnownFailure::StorageDroppedOnCreation` in `crates/eces-tests/src/known.rs` expects exactly that, found from the fixture alone (an account of the pre state with a zero nonce, no code and a slot the final state lacks), and confirms it by the state root the run gets once that account's storage is wiped. To remove: when the pinned evm2 revision has the fix, delete that variant, its arms, `dropped_storage` and `StateRootMismatch::if_wiped` with what computes it; the run then fails on every such case until the variant is gone.
+
+---
+
+## 17. alloy: read `mixhash` as the genesis mix hash
+
+**Problem.** (Against `alloy-rs/alloy`.) `Genesis` (`alloy-genesis` 2.5.0, `crates/genesis/src/lib.rs:48`) reads the mix hash only as `mixHash`, from `#[serde(rename_all = "camelCase")]`. The genesis file of [EIP-7949](https://eips.ethereum.org/EIPS/eip-7949) names the field `mixhash`, and so does the [Ethereum Classic genesis format](https://github.com/etc-clients#ethereum-classic-genesis-file-format) built on it, so a file that follows the EIP loses its mix hash without an error and gets another genesis hash.
+
+**Proposed API.** `#[serde(alias = "mixhash")]` on `Genesis::mix_hash`. With an alias, a file with both `mixhash` and `mixHash` fails with a duplicate field error, where the shim lets `mixhash` win.
+
+**Affected files.** `crates/genesis/src/lib.rs`.
+
+**In Retc today.** `chain_value_parser` in `parser.rs` reads the genesis text once with `read_genesis`, a copy of Reth's `parse_genesis` that keeps the text, and for a file in the format sets the `mixhash` that `read_mixhash` (`crates/etc-chainspec/src/genesis_format.rs`, with the `UPSTREAM SHIM` header) reads from it. To remove: delete `read_mixhash` and the branch that calls it, and replace `read_genesis` and the parse of its text with `parse_genesis`.
 
 ---
 

@@ -134,8 +134,9 @@ jobs:
       - name: Identity and defaults
         run: cargo test --locked -p etc-node --test defaults
 
-      # The built binary: its version and client id, its command line and what it refuses, and
-      # the operator procedure of `retc fork-mark clear`.
+      # The built binary: its version and client id, its command line and what it refuses, the
+      # operator procedure of `retc fork-mark clear`, and `retc init` with a file in the genesis
+      # format (`genesis_format`).
       - name: Binary tests
         run: cargo test --locked -p retc
 

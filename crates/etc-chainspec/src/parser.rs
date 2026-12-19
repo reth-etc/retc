@@ -1,9 +1,13 @@
 //! `--chain` value parser for the `retc` CLI.
 
-use crate::{EtcChainSpec, CLASSIC, MORDOR};
+use crate::{
+    genesis_format::{is_etc_genesis_format, read_mixhash},
+    EtcChainSpec, CLASSIC, MORDOR,
+};
 use alloy_chains::Chain;
-use reth_cli::chainspec::{parse_genesis, ChainSpecParser};
-use std::sync::Arc;
+use alloy_genesis::Genesis;
+use reth_cli::chainspec::ChainSpecParser;
+use std::{fs, path::PathBuf, sync::Arc};
 
 /// Chains supported by `retc`. The first value is the default.
 pub const SUPPORTED_CHAINS: &[&str] = &["classic", "mordor"];
@@ -32,16 +36,34 @@ fn reject_ethereum(chain_id: u64) -> eyre::Result<()> {
     Ok(())
 }
 
-/// Parses a built-in chain name, a path to a genesis file or an inline genesis JSON. A genesis
-/// whose chain id is an Ethereum network's ([`ethereum_network`]) is refused.
+/// The text of a genesis given as a path or inline, as Reth's `parse_genesis` reads it.
+fn read_genesis(s: &str) -> eyre::Result<String> {
+    match fs::read_to_string(PathBuf::from(s)) {
+        Ok(raw) => Ok(raw),
+        Err(_) if s.contains('{') => Ok(s.to_string()),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// Parses a built-in chain name or a genesis (path or inline JSON), in the Ethereum Classic genesis
+/// format or else by [`EtcChainSpec::from_genesis`]. An Ethereum chain id is refused.
 pub fn chain_value_parser(s: &str) -> eyre::Result<Arc<EtcChainSpec>> {
     Ok(match s {
         "classic" => CLASSIC.clone(),
         "mordor" => MORDOR.clone(),
         _ => {
-            let genesis = parse_genesis(s)?;
+            // Read once: `s` may be a pipe.
+            let raw = read_genesis(s)?;
+            let mut genesis: Genesis = serde_json::from_str(&raw)?;
             reject_ethereum(genesis.config.chain_id)?;
-            Arc::new(EtcChainSpec::from_genesis(genesis)?)
+            if is_etc_genesis_format(&genesis) {
+                if let Some(mix_hash) = read_mixhash(&raw)? {
+                    genesis.mix_hash = mix_hash;
+                }
+                Arc::new(EtcChainSpec::from_etc_genesis_format(genesis)?)
+            } else {
+                Arc::new(EtcChainSpec::from_genesis(genesis)?)
+            }
         }
     })
 }
@@ -128,6 +150,13 @@ mod tests {
   "coinbase": "0x0000000000000000000000000000000000000000",
   "alloc": {}"#;
 
+    /// [`EtcChainSpec::from_genesis`] on a file that also has keys of the Ethereum Classic
+    /// genesis format: `--chain` reads it by that format, which ignores the other keys.
+    fn previous_reading(s: &str) -> EtcChainSpec {
+        assert!(is_etc_genesis_format(&serde_json::from_str(s).unwrap()));
+        EtcChainSpec::from_genesis(serde_json::from_str(s).unwrap()).unwrap()
+    }
+
     #[test]
     fn parse_known_chains() {
         assert_eq!(EtcChainSpecParser::parse("classic").unwrap().chain_id(), CLASSIC_CHAIN_ID);
@@ -169,7 +198,7 @@ mod tests {
   }},{MORDOR_GENESIS_FIELDS}
 }}"#
         );
-        let spec = EtcChainSpecParser::parse(&s).unwrap();
+        let spec = previous_reading(&s);
         assert_eq!(spec.genesis_hash(), MORDOR.genesis_hash());
         assert_eq!(spec.chain_id(), 63);
         assert_eq!(spec.network_id(), 7);
@@ -190,7 +219,7 @@ mod tests {
         // The file has no `networkId`, `ecip1010PauseBlock` or `ecip1010Length`; the
         // built-in spec is the reference for what they must default to.
         let s = format!(r#"{{ "config": {ETC_KEYS_CLASSIC_CONFIG}, "alloc": {{}} }}"#);
-        let spec = EtcChainSpecParser::parse(&s).unwrap();
+        let spec = previous_reading(&s);
         assert_eq!(spec.inner.hardforks, CLASSIC.inner.hardforks);
         assert_eq!(
             spec.params,
@@ -210,7 +239,7 @@ mod tests {
     #[test]
     fn etc_keys_mordor_genesis_matches_the_built_in_spec() {
         let s = format!(r#"{{ "config": {ETC_KEYS_MORDOR_CONFIG},{MORDOR_GENESIS_FIELDS} }}"#);
-        let spec = EtcChainSpecParser::parse(&s).unwrap();
+        let spec = previous_reading(&s);
         assert_eq!(spec.genesis_hash(), MORDOR.genesis_hash());
         assert_eq!(spec.inner.hardforks, MORDOR.inner.hardforks);
         assert_eq!(
@@ -236,7 +265,7 @@ mod tests {
             "dieHardBlock": 50, "ecip1010PauseBlock": 60, "ecip1010Length": 20,
             "gothamBlock": 70, "ecip1041Block": 90, "atlantisBlock": 100, "ethash": {} },
             "alloc": {} }"#;
-        let spec = EtcChainSpecParser::parse(s).unwrap();
+        let spec = previous_reading(s);
         let next = |number| spec.fork_id(&Head { number, ..Default::default() }).next;
         assert_eq!([50, 60, 70, 80, 90].map(next), [60, 70, 80, 90, 100]);
     }
