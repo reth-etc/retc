@@ -80,6 +80,7 @@ fn chain_spec() -> Arc<EtcChainSpec> {
         magneto: Some(0),
         mystique: Some(0),
         spiral: Some(0),
+        wasp: None,
     };
     let params = EtcParams {
         network_id: CHAIN_ID + 1,

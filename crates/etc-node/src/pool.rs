@@ -231,6 +231,7 @@ mod tests {
             magneto: Some(MAGNETO),
             mystique: Some(MAGNETO),
             spiral: Some(MAGNETO),
+            wasp: None,
         };
         let params = EtcParams { network_id: CHAIN_ID, ..Default::default() };
         EtcChainSpec::new(Chain::from_id(CHAIN_ID), genesis, blocks, params)

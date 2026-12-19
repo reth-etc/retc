@@ -452,6 +452,133 @@ mod tests {
         }
     }
 
+    /// A private chain with Spiral at genesis and Wasp at `wasp`, written with the Wasp keys.
+    fn wasp_genesis(wasp: u64, extra: &str) -> String {
+        format!(
+            r#"{{ "config": {{ "chainId": 1337, "byzantiumBlock": 0, "constantinopleBlock": 0,
+                "istanbulBlock": 0, "berlinBlock": 0, "mystiqueBlock": 0, "spiralBlock": 0,
+                "eip1153FBlock": {wasp}, "eip1559FBlock": {wasp}, "eip5656FBlock": {wasp},
+                "eip6780FBlock": {wasp}, "eip7702FBlock": {wasp}{extra}, "ethash": {{}} }},
+                "difficulty": "0x20000", "gasLimit": "0x7a1200", "alloc": {{}} }}"#
+        )
+    }
+
+    /// [`EtcChainSpec::from_genesis`] on a [`wasp_genesis`]: its `spiralBlock` makes `--chain` read
+    /// it by the Ethereum Classic genesis format, which schedules Wasp with `waspBlock`.
+    fn from_wasp_keys(s: &str) -> eyre::Result<EtcChainSpec> {
+        EtcChainSpec::from_genesis(serde_json::from_str(s)?)
+    }
+
+    #[test]
+    fn the_wasp_keys_schedule_wasp_and_its_london_alias() {
+        let spec = from_wasp_keys(&wasp_genesis(100, "")).unwrap();
+        assert_eq!(spec.etc_fork_activation(EtcHardfork::Wasp), ForkCondition::Block(100));
+        assert_eq!(
+            spec.ethereum_fork_activation(EthereumHardfork::London),
+            ForkCondition::Block(100)
+        );
+        assert!(!spec.is_wasp_active_at_block(99));
+        assert!(spec.is_wasp_active_at_block(100));
+        // The fork id counts the Wasp block (EIP-2124), once for both forks of that block.
+        let next = |number| spec.fork_id(&Head { number, ..Default::default() }).next;
+        assert_eq!(next(99), 100);
+        assert_eq!(next(100), 0);
+        assert_ne!(
+            spec.fork_id(&Head { number: 99, ..Default::default() }).hash,
+            spec.fork_id(&Head { number: 100, ..Default::default() }).hash
+        );
+        // The genesis has no base fee before Wasp.
+        assert_eq!(spec.genesis_header().base_fee_per_gas, None);
+        // The elasticity and initial base fee of Wasp are accepted too.
+        let extra = r#", "eip1559ElasticityMultiplier": 1, "eip1559InitialBaseFee": 0"#;
+        let same = from_wasp_keys(&wasp_genesis(100, extra)).unwrap();
+        assert_eq!(same.inner.hardforks, spec.inner.hardforks);
+    }
+
+    #[test]
+    fn without_the_wasp_keys_the_fork_id_has_no_wasp_entry() {
+        let spec = EtcChainSpecParser::parse(&genesis_with_chain_id(1337)).unwrap();
+        assert_eq!(spec.etc_fork_activation(EtcHardfork::Wasp), ForkCondition::Never);
+        assert_eq!(spec.latest_fork_id().next, 0);
+        for spec in [&*CLASSIC, &*MORDOR] {
+            assert_eq!(spec.etc_fork_activation(EtcHardfork::Wasp), ForkCondition::Never);
+            assert_eq!(
+                spec.ethereum_fork_activation(EthereumHardfork::London),
+                ForkCondition::Never
+            );
+        }
+    }
+
+    #[test]
+    fn the_wasp_keys_must_name_one_block() {
+        let s = wasp_genesis(100, "").replace(r#""eip7702FBlock": 100"#, r#""eip7702FBlock": 101"#);
+        let message = from_wasp_keys(&s).unwrap_err().to_string();
+        assert!(message.starts_with("Wasp activates its EIPs together"), "{message}");
+        let s = wasp_genesis(100, "").replace(r#", "eip5656FBlock": 100"#, "");
+        assert!(from_wasp_keys(&s).is_err());
+    }
+
+    #[test]
+    fn other_fee_parameters_than_wasps_are_refused() {
+        let error = |extra| from_wasp_keys(&wasp_genesis(100, extra)).unwrap_err();
+        assert_eq!(
+            error(r#", "eip1559ElasticityMultiplier": 2"#).to_string(),
+            "eip1559ElasticityMultiplier must be 1 (ECIP-1131)"
+        );
+        assert_eq!(
+            error(r#", "eip1559InitialBaseFee": 1000000000"#).to_string(),
+            "eip1559InitialBaseFee must be 0 (ECIP-1131)"
+        );
+    }
+
+    #[test]
+    fn the_base_fee_is_zero_from_the_wasp_block_and_absent_before() {
+        let spec = from_wasp_keys(&wasp_genesis(100, "")).unwrap();
+        let parent = |number, base_fee_per_gas| alloy_consensus::Header {
+            number,
+            gas_limit: 8_000_000,
+            gas_used: 8_000_000,
+            base_fee_per_gas,
+            ..Default::default()
+        };
+        // The first Wasp block, whose parent has no base fee (ECIP-1131 test case 1).
+        assert_eq!(spec.next_block_base_fee(&parent(99, None), 0), Some(0));
+        // A full parent does not raise it (test cases 2 and 3).
+        assert_eq!(spec.next_block_base_fee(&parent(100, Some(0)), 0), Some(0));
+        let three_quarters =
+            alloy_consensus::Header { gas_used: 6_000_000, ..parent(100, Some(0)) };
+        assert_eq!(spec.next_block_base_fee(&three_quarters, 0), Some(0));
+        assert_eq!(spec.next_block_base_fee(&parent(98, None), 0), None);
+        // The elasticity is 1: the gas target is the gas limit.
+        assert_eq!(spec.base_fee_params_at_timestamp(0).elasticity_multiplier, 1);
+    }
+
+    #[test]
+    fn a_genesis_in_wasp_has_a_zero_base_fee_and_refuses_another() {
+        // ECIP-1131 test case 14.
+        let spec = from_wasp_keys(&wasp_genesis(0, "")).unwrap();
+        let header = spec.genesis_header();
+        assert_eq!(header.base_fee_per_gas, Some(0));
+        assert_eq!(header.withdrawals_root, None);
+        assert_eq!(header.parent_beacon_block_root, None);
+        assert_eq!(header.requests_hash, None);
+        // 16 items, the base fee encoded as the empty string.
+        let items = crate::tests::header_items(header);
+        assert_eq!(items.len(), 16);
+        assert_eq!(items[15], [0x80]);
+
+        let zero = wasp_genesis(0, "").replace(r#""alloc""#, r#""baseFeePerGas": "0x0", "alloc""#);
+        assert_eq!(from_wasp_keys(&zero).unwrap().genesis_hash(), spec.genesis_hash());
+        let other = wasp_genesis(0, "").replace(r#""alloc""#, r#""baseFeePerGas": "0x7", "alloc""#);
+        assert_eq!(
+            from_wasp_keys(&other).unwrap_err().to_string(),
+            "baseFeePerGas of the genesis must be 0 with Wasp at genesis (ECIP-1131)"
+        );
+        // Before Wasp the genesis has no base fee, whatever the file says.
+        let later = wasp_genesis(5, "").replace(r#""alloc""#, r#""baseFeePerGas": "0x7", "alloc""#);
+        assert_eq!(from_wasp_keys(&later).unwrap().genesis_header().base_fee_per_gas, None);
+    }
+
     #[test]
     fn builtin_specs_report_131072() {
         assert_eq!(CLASSIC.minimum_difficulty(), 131_072);

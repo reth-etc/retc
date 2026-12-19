@@ -39,6 +39,7 @@ std = [
     "alloy-eips/std",
     "alloy-genesis/std",
     "alloy-primitives/std",
+    "alloy-rlp/std",
     "reth-chainspec/std",
     "reth-ethereum-forks/std",
     "reth-network-peers/std",
@@ -46,3 +47,6 @@ std = [
     "serde/std",
     "serde_json/std",
 ]
+
+[dev-dependencies]
+alloy-rlp.workspace = true
