@@ -117,6 +117,14 @@ impl EtcForkBlocks {
         }
     }
 
+    /// The ECIP-1010 pause block and length: from `pause` (else Die Hard, unless the bomb is removed
+    /// by then, as on Mordor) to Gotham; no length without Gotham, 0 when Gotham is not after it.
+    pub fn ecip1010_pause(&self, pause: Option<u64>) -> (Option<u64>, Option<u64>) {
+        let pause = pause
+            .or_else(|| self.die_hard.filter(|&die_hard| self.defuse.is_none_or(|d| die_hard < d)));
+        (pause, pause.zip(self.gotham).map(|(pause, gotham)| gotham.saturating_sub(pause)))
+    }
+
     /// Builds the ordered Reth hardfork list, including the Ethereum aliases. London, Paris and
     /// the timestamp forks are absent (ETC has no base fee, merge or timestamp forks), and `Dao`
     /// because ETC rejected the DAO fork.
@@ -269,6 +277,24 @@ mod tests {
         assert_eq!(forks.fork(EthereumHardfork::Shanghai), ForkCondition::Never);
         assert_eq!(forks.fork(EthereumHardfork::Dao), ForkCondition::Never);
         assert_eq!(forks.fork(EtcHardfork::Spiral), ForkCondition::Block(19_250_000));
+    }
+
+    #[test]
+    fn the_ecip1010_pause_runs_from_die_hard_to_gotham() {
+        let blocks = |die_hard, gotham, defuse| EtcForkBlocks {
+            die_hard,
+            gotham,
+            defuse,
+            ..Default::default()
+        };
+        assert_eq!(blocks(Some(30), Some(50), None).ecip1010_pause(None), (Some(30), Some(20)));
+        assert_eq!(blocks(Some(30), Some(50), None).ecip1010_pause(Some(40)), (Some(40), Some(10)));
+        // Without Gotham the pause never ends; with Gotham at or before Die Hard there is none.
+        assert_eq!(blocks(Some(30), None, None).ecip1010_pause(None), (Some(30), None));
+        assert_eq!(blocks(Some(30), Some(30), None).ecip1010_pause(None), (Some(30), Some(0)));
+        assert_eq!(blocks(Some(30), Some(10), None).ecip1010_pause(None), (Some(30), Some(0)));
+        // A bomb removed by Die Hard, as on Mordor, is never paused.
+        assert_eq!(blocks(Some(0), Some(0), Some(0)).ecip1010_pause(None), (None, None));
     }
 
     #[test]
