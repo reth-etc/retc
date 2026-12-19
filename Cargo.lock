@@ -3112,6 +3112,7 @@ dependencies = [
  "alloy-eips",
  "alloy-genesis",
  "alloy-primitives",
+ "alloy-rlp",
  "auto_impl",
  "eyre",
  "reth-chainspec",

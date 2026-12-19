@@ -1,6 +1,7 @@
 //! The Ethereum Classic genesis format: EIP-7949's genesis file with the ETC fork keys in `config`.
 //! Unknown keys are ignored, but a key alloy types (`ChainConfig` fields such as `ethash`, `clique`
 //! or `daoForkSupport`) is still type-checked; the file is not checked against the format's schema.
+//! Retc also reads `waspBlock`, the Wasp block (ECIP-1132), which the format does not list yet.
 
 use crate::{EtcChainSpec, EtcForkBlocks, EtcParams, CLASSIC_ECIP1017_ERA_ROUNDS};
 use alloy_chains::Chain;
@@ -9,7 +10,7 @@ use alloy_primitives::B256;
 use serde::Deserialize;
 
 /// A `config` with any of these keys is in the format (`homesteadBlock` is also go-ethereum's).
-const MARKER_KEYS: [&str; 11] = [
+const MARKER_KEYS: [&str; 12] = [
     "gasRepriceBlock",
     "dieHardBlock",
     "gothamBlock",
@@ -21,6 +22,7 @@ const MARKER_KEYS: [&str; 11] = [
     "magnetoBlock",
     "mystiqueBlock",
     "spiralBlock",
+    "waspBlock",
 ];
 
 /// The `config` keys of the format that alloy's `ChainConfig` leaves in its extra fields.
@@ -40,6 +42,7 @@ struct FormatConfig {
     magneto_block: Option<u64>,
     mystique_block: Option<u64>,
     spiral_block: Option<u64>,
+    wasp_block: Option<u64>,
 }
 
 /// Whether a genesis is in the format: its `config` has a marker key that is not null.
@@ -89,6 +92,7 @@ impl EtcChainSpec {
             magneto: format.magneto_block,
             mystique: format.mystique_block,
             spiral: format.spiral_block,
+            wasp: format.wasp_block,
         };
         let ecip1017_era_rounds = format.ecip1017_era_rounds.unwrap_or(CLASSIC_ECIP1017_ERA_ROUNDS);
         // Not a rule of the format: `etc_evm::rewards::block_era` divides by it.
@@ -98,10 +102,17 @@ impl EtcChainSpec {
         // Header fields the format does not define are ignored like any other unknown key.
         genesis.number = None;
         genesis.parent_hash = None;
-        genesis.base_fee_per_gas = None;
         genesis.excess_blob_gas = None;
         genesis.blob_gas_used = None;
         genesis.slot_number = None;
+        // ECIP-1131: a genesis in Wasp has a zero base fee; before Wasp the field is ignored.
+        if blocks.wasp == Some(0) {
+            eyre::ensure!(
+                genesis.base_fee_per_gas.is_none_or(|fee| fee == 0),
+                "baseFeePerGas of the genesis must be 0 with Wasp at genesis (ECIP-1131)"
+            );
+        }
+        genesis.base_fee_per_gas = (blocks.wasp == Some(0)).then_some(0);
         let params = EtcParams {
             network_id: format.network_id.unwrap_or(chain_id),
             ecip1017_era_rounds,
@@ -161,9 +172,12 @@ mod tests {
             ("magnetoBlock", blocks.magneto),
             ("mystiqueBlock", blocks.mystique),
             ("spiralBlock", blocks.spiral),
+            ("waspBlock", blocks.wasp),
         ];
         for (key, block) in keys {
-            config[key] = json!(block.unwrap());
+            if let Some(block) = block {
+                config[key] = json!(block);
+            }
         }
         top.insert("config".into(), config);
         file
@@ -356,6 +370,93 @@ mod tests {
         assert!(fork.starts_with("`config.thanosBlock`: invalid type"), "{fork}");
         let mix_hash = error(|file| file["mixhash"] = json!("0x1234"));
         assert!(mix_hash.starts_with("`mixhash`: invalid string length"), "{mix_hash}");
+    }
+
+    /// The genesis of wasp-devnet-0, with Wasp at `wasp`.
+    fn wasp_devnet(wasp: Value) -> Value {
+        json!({
+            "config": {
+                "chainId": 655_271_796, "networkId": 655_271_796, "homesteadBlock": 0,
+                "gasRepriceBlock": 0, "dieHardBlock": 0, "gothamBlock": 0,
+                "defuseDifficultyBombBlock": 0, "atlantisBlock": 0, "aghartaBlock": 0,
+                "phoenixBlock": 0, "thanosBlock": 0, "magnetoBlock": 0, "mystiqueBlock": 0,
+                "spiralBlock": 0, "waspBlock": wasp, "ecip1017EraRounds": 5_000_000
+            },
+            "nonce": "0x0",
+            "timestamp": "0x6b25c900",
+            "extraData": "0x776173702d6465766e65742d30",
+            "gasLimit": "0x7a1200",
+            "difficulty": "0x1000000",
+            "mixhash": B256::ZERO,
+            "coinbase": "0x0000000000000000000000000000000000000000",
+            "alloc": {}
+        })
+    }
+
+    #[test]
+    fn wasp_devnet_0_activates_wasp_at_its_wasp_block() {
+        let spec = parse(&wasp_devnet(json!(100))).unwrap();
+        assert_eq!(
+            spec.genesis_hash(),
+            b256!("0x4ae796ad25dfc961be00469749ee356b1433acdde5d13e6b0befa019514663e8")
+        );
+        check_fork_ids(
+            &spec,
+            &[
+                (0, [0x3e, 0x50, 0xe5, 0x31], 100),
+                (99, [0x3e, 0x50, 0xe5, 0x31], 100),
+                (100, [0x25, 0x9d, 0xae, 0x6b], 0),
+            ],
+        );
+        assert_eq!(spec.etc_fork_activation(EtcHardfork::Wasp), ForkCondition::Block(100));
+        assert_eq!(
+            spec.ethereum_fork_activation(EthereumHardfork::London),
+            ForkCondition::Block(100)
+        );
+        assert_eq!(spec.genesis().config.london_block, Some(100));
+        assert_eq!(spec.genesis_header().base_fee_per_gas, None);
+        assert_eq!(spec.network_id(), 655_271_796);
+        // Before Wasp the genesis base fee is ignored like any header field outside the format.
+        let mut file = wasp_devnet(json!(100));
+        file["baseFeePerGas"] = json!("0x7");
+        assert_eq!(parse(&file).unwrap().genesis_hash(), spec.genesis_hash());
+    }
+
+    #[test]
+    fn a_genesis_in_wasp_has_a_zero_base_fee_and_refuses_another() {
+        let spec = parse(&wasp_devnet(json!(0))).unwrap();
+        assert!(spec.is_wasp_active_at_block(0));
+        let header = spec.genesis_header();
+        assert_eq!(header.base_fee_per_gas, Some(0));
+        // 16 items, the base fee encoded as the empty string.
+        let items = crate::tests::header_items(header);
+        assert_eq!(items.len(), 16);
+        assert_eq!(items[15], [0x80]);
+
+        let mut zero = wasp_devnet(json!(0));
+        zero["baseFeePerGas"] = json!("0x0");
+        assert_eq!(parse(&zero).unwrap().genesis_hash(), spec.genesis_hash());
+        let mut other = wasp_devnet(json!(0));
+        other["baseFeePerGas"] = json!("0x7");
+        assert_eq!(
+            parse(&other).unwrap_err().to_string(),
+            "baseFeePerGas of the genesis must be 0 with Wasp at genesis (ECIP-1131)"
+        );
+    }
+
+    #[test]
+    fn a_null_wasp_block_does_not_make_the_format() {
+        let file = |wasp: Value| {
+            json!({ "config": { "chainId": 1337, "byzantiumBlock": 0, "waspBlock": wasp },
+                "alloc": {} })
+        };
+        let genesis = |wasp| serde_json::from_value::<Genesis>(file(wasp)).unwrap();
+        assert!(!is_etc_genesis_format(&genesis(Value::Null)));
+        assert!(is_etc_genesis_format(&genesis(json!(10))));
+        // Read the previous way, a null `waspBlock` schedules nothing.
+        let spec = parse(&file(Value::Null)).unwrap();
+        assert_eq!(spec.etc_fork_activation(EtcHardfork::Wasp), ForkCondition::Never);
+        assert_eq!(spec.etc_fork_activation(EtcHardfork::Atlantis), ForkCondition::Block(0));
     }
 
     #[test]

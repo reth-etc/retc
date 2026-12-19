@@ -20,6 +20,10 @@ use reth_primitives_traits::SealedHeader;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fmt::Display};
 
+/// The EIP-1559 parameters of Wasp: an elasticity of 1 (ECIP-1131). The base fee itself is
+/// pinned to zero ([`EtcChainSpec`]'s `next_block_base_fee`), so the denominator is never used.
+pub const WASP_BASE_FEE_PARAMS: BaseFeeParams = BaseFeeParams::new(8, 1);
+
 /// Ethereum Classic parameters that Reth's [`ChainSpec`] does not model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EtcParams {
@@ -108,6 +112,55 @@ pub struct EtcGenesisConfig {
     pub mystique_block: Option<u64>,
     /// Spiral block.
     pub spiral_block: Option<u64>,
+    /// Wasp: EIP-1153 block, which must be the block of the other four Wasp keys.
+    #[serde(rename = "eip1153FBlock")]
+    pub eip1153_block: Option<u64>,
+    /// Wasp: EIP-1559 block, with the base fee pinned to zero (ECIP-1131).
+    #[serde(rename = "eip1559FBlock")]
+    pub eip1559_block: Option<u64>,
+    /// Wasp: EIP-5656 block.
+    #[serde(rename = "eip5656FBlock")]
+    pub eip5656_block: Option<u64>,
+    /// Wasp: EIP-6780 block.
+    #[serde(rename = "eip6780FBlock")]
+    pub eip6780_block: Option<u64>,
+    /// Wasp: EIP-7702 block.
+    #[serde(rename = "eip7702FBlock")]
+    pub eip7702_block: Option<u64>,
+    /// EIP-1559 elasticity multiplier; only 1, Wasp's, is accepted.
+    #[serde(rename = "eip1559ElasticityMultiplier")]
+    pub eip1559_elasticity_multiplier: Option<u64>,
+    /// Base fee of the first EIP-1559 block; only 0, Wasp's, is accepted.
+    #[serde(rename = "eip1559InitialBaseFee")]
+    pub eip1559_initial_base_fee: Option<u64>,
+}
+
+impl EtcGenesisConfig {
+    /// The Wasp block: the one block of the five Wasp keys, all present or all absent.
+    fn wasp_block(&self) -> eyre::Result<Option<u64>> {
+        let keys = [
+            ("eip1153FBlock", self.eip1153_block),
+            ("eip1559FBlock", self.eip1559_block),
+            ("eip5656FBlock", self.eip5656_block),
+            ("eip6780FBlock", self.eip6780_block),
+            ("eip7702FBlock", self.eip7702_block),
+        ];
+        let block = keys[0].1;
+        eyre::ensure!(
+            keys.iter().all(|(_, other)| *other == block),
+            "Wasp activates its EIPs together: {} must all be absent or name one block",
+            keys.map(|(key, _)| key).join(", ")
+        );
+        eyre::ensure!(
+            self.eip1559_elasticity_multiplier.is_none_or(|value| value == 1),
+            "eip1559ElasticityMultiplier must be 1 (ECIP-1131)"
+        );
+        eyre::ensure!(
+            self.eip1559_initial_base_fee.is_none_or(|value| value == 0),
+            "eip1559InitialBaseFee must be 0 (ECIP-1131)"
+        );
+        Ok(block)
+    }
 }
 
 /// Ethereum Classic chain specification: a newtype over Reth's [`ChainSpec`] that carries the ETC
@@ -128,9 +181,20 @@ impl EtcChainSpec {
     /// pause block defaults to Die Hard (none when the bomb is defused first), its length to the
     /// distance to Gotham, the era length to 5,000,000 blocks and the minimum difficulty to
     /// 131,072. Fails on a zero `ecip1017EraRounds`, which the era arithmetic divides by, on a
-    /// zero `minimumDifficulty`, and on another minimum than 131,072 with chain id 61 or 63.
-    pub fn from_genesis(genesis: Genesis) -> eyre::Result<Self> {
+    /// zero `minimumDifficulty`, on another minimum than 131,072 with chain id 61 or 63, on Wasp
+    /// keys that name different blocks, and on a non-zero genesis base fee with Wasp at genesis.
+    pub fn from_genesis(mut genesis: Genesis) -> eyre::Result<Self> {
         let etc = genesis.config.extra_fields.deserialize_as::<EtcGenesisConfig>()?;
+        let wasp = etc.wasp_block()?;
+        // ECIP-1131: the base fee is zero from the Wasp block on, genesis included; before it the
+        // header has no base fee, whatever the file says.
+        if wasp == Some(0) {
+            eyre::ensure!(
+                genesis.base_fee_per_gas.is_none_or(|fee| fee == 0),
+                "baseFeePerGas of the genesis must be 0 with Wasp at genesis (ECIP-1131)"
+            );
+            genesis.base_fee_per_gas = Some(0);
+        }
         let config = &genesis.config;
         let atlantis = etc.atlantis_block.or(config.byzantium_block);
         let defuse = etc.ecip1041_block.or(atlantis);
@@ -150,6 +214,7 @@ impl EtcChainSpec {
             magneto: etc.magneto_block.or(config.berlin_block),
             mystique: etc.mystique_block,
             spiral: etc.spiral_block,
+            wasp,
         };
         let (ecip1010_pause_block, length) = blocks.ecip1010_pause(etc.ecip1010_pause_block);
         let ecip1010_length = etc.ecip1010_length.or(length);
@@ -216,7 +281,8 @@ impl EtcChainSpec {
             paris_block_and_final_difficulty: None,
             hardforks,
             deposit_contract: None,
-            base_fee_params: reth_chainspec::BaseFeeParamsKind::Constant(BaseFeeParams::ethereum()),
+            // ECIP-1131: elasticity 1, so London does not double the gas limit at Wasp.
+            base_fee_params: reth_chainspec::BaseFeeParamsKind::Constant(WASP_BASE_FEE_PARAMS),
             ..Default::default()
         };
         Self { inner, params }
@@ -300,6 +366,11 @@ impl EthChainSpec for EtcChainSpec {
 
     fn final_paris_total_difficulty(&self) -> Option<U256> {
         None
+    }
+
+    /// ECIP-1131: zero in every Wasp block, the first included, and none before.
+    fn next_block_base_fee(&self, parent: &Header, _target_timestamp: u64) -> Option<u64> {
+        self.is_wasp_active_at_block(parent.number + 1).then_some(0)
     }
 }
 

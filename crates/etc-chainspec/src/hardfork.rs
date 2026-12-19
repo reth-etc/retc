@@ -40,6 +40,9 @@ hardfork!(
         /// Spiral (ECIP-1109): EIP-3651, EIP-3855, EIP-3860 and EIP-6049, no EIP-4399 and no
         /// EIP-4895.
         Spiral,
+        /// Wasp (ECIP-1132): EIP-1153, EIP-5656, EIP-6780, EIP-7702 and EIP-1559 with the base fee
+        /// pinned to zero (ECIP-1131). No `BASEFEE` opcode, blobs, beacon root or BLS precompiles.
+        Wasp,
     }
 );
 
@@ -78,6 +81,8 @@ pub struct EtcForkBlocks {
     pub mystique: Option<u64>,
     /// Spiral (ECIP-1109).
     pub spiral: Option<u64>,
+    /// Wasp (ECIP-1132); not scheduled on any public network yet.
+    pub wasp: Option<u64>,
 }
 
 impl EtcForkBlocks {
@@ -96,6 +101,7 @@ impl EtcForkBlocks {
             magneto: Some(13_189_133),
             mystique: Some(14_525_000),
             spiral: Some(19_250_000),
+            wasp: None,
         }
     }
 
@@ -115,6 +121,7 @@ impl EtcForkBlocks {
             magneto: Some(3_985_893),
             mystique: Some(5_520_000),
             spiral: Some(9_957_000),
+            wasp: None,
         }
     }
 
@@ -132,6 +139,7 @@ impl EtcForkBlocks {
             petersburg_block: self.agharta,
             istanbul_block: self.phoenix,
             berlin_block: self.magneto,
+            london_block: self.wasp,
             ethash: Some(EthashConfig {}),
             ..Default::default()
         }
@@ -146,9 +154,9 @@ impl EtcForkBlocks {
         (pause, pause.zip(self.gotham).map(|(pause, gotham)| gotham.saturating_sub(pause)))
     }
 
-    /// Builds the ordered Reth hardfork list, including the Ethereum aliases. London, Paris and
-    /// the timestamp forks are absent (ETC has no base fee, merge or timestamp forks), and `Dao`
-    /// because ETC rejected the DAO fork.
+    /// Builds the ordered Reth hardfork list, including the Ethereum aliases. London is aliased at
+    /// Wasp, whose header has the base fee field; Paris and the timestamp forks are absent (ETC has
+    /// no merge or timestamp forks), and `Dao` because ETC rejected the DAO fork.
     pub fn into_hardforks(self) -> ChainHardforks {
         let mut forks = ChainHardforks::default();
         forks.insert(EthereumHardfork::Frontier, ForkCondition::Block(0));
@@ -169,6 +177,8 @@ impl EtcForkBlocks {
         insert_eth(EthereumHardfork::Petersburg, self.agharta);
         insert_eth(EthereumHardfork::Istanbul, self.phoenix);
         insert_eth(EthereumHardfork::Berlin, self.magneto);
+        // Reth reads London for the base fee field; its fee rules are `EtcChainSpec`'s.
+        insert_eth(EthereumHardfork::London, self.wasp);
 
         let mut insert_etc = |fork: EtcHardfork, block: Option<u64>| {
             if let Some(block) = block {
@@ -185,6 +195,7 @@ impl EtcForkBlocks {
         insert_etc(EtcHardfork::Magneto, self.magneto);
         insert_etc(EtcHardfork::Mystique, self.mystique);
         insert_etc(EtcHardfork::Spiral, self.spiral);
+        insert_etc(EtcHardfork::Wasp, self.wasp);
 
         forks
     }
@@ -261,6 +272,12 @@ pub trait EtcHardforks: EthereumHardforks {
         }
     }
 
+    /// Returns `true` if Wasp (ECIP-1132) is active at `block_number`: the header carries a base
+    /// fee pinned to zero (ECIP-1131).
+    fn is_wasp_active_at_block(&self, block_number: u64) -> bool {
+        self.is_etc_fork_active_at_block(EtcHardfork::Wasp, block_number)
+    }
+
     /// Returns `true` if EIP-100 (uncle-aware difficulty adjustment) applies to `block_number`.
     fn is_eip100_active_at_block(&self, block_number: u64) -> bool {
         self.is_etc_fork_active_at_block(EtcHardfork::Atlantis, block_number)
@@ -298,6 +315,18 @@ mod tests {
         assert_eq!(forks.fork(EthereumHardfork::Shanghai), ForkCondition::Never);
         assert_eq!(forks.fork(EthereumHardfork::Dao), ForkCondition::Never);
         assert_eq!(forks.fork(EtcHardfork::Spiral), ForkCondition::Block(19_250_000));
+        assert_eq!(forks.fork(EtcHardfork::Wasp), ForkCondition::Never);
+    }
+
+    #[test]
+    fn wasp_aliases_london_at_its_block() {
+        let blocks = EtcForkBlocks { wasp: Some(25_000_000), ..EtcForkBlocks::classic() };
+        let forks = blocks.into_hardforks();
+        assert_eq!(forks.fork(EtcHardfork::Wasp), ForkCondition::Block(25_000_000));
+        assert_eq!(forks.fork(EthereumHardfork::London), ForkCondition::Block(25_000_000));
+        assert_eq!(blocks.chain_config(61).london_block, Some(25_000_000));
+        let last = forks.forks_iter().last().map(|(_, condition)| condition);
+        assert_eq!(last, Some(ForkCondition::Block(25_000_000)));
     }
 
     #[test]

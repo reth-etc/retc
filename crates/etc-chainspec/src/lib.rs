@@ -30,7 +30,7 @@ pub use mordor::{
     mordor_genesis, MORDOR, MORDOR_CHAIN_ID, MORDOR_ECIP1017_ERA_ROUNDS, MORDOR_NETWORK_ID,
 };
 pub use parser::{chain_value_parser, ethereum_network, EtcChainSpecParser, SUPPORTED_CHAINS};
-pub use spec::{EtcChainSpec, EtcGenesisConfig, EtcParams};
+pub use spec::{EtcChainSpec, EtcGenesisConfig, EtcParams, WASP_BASE_FEE_PARAMS};
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -98,6 +98,24 @@ pub(crate) mod tests {
                 "fork id mismatch at block {number}"
             );
         }
+    }
+
+    /// The RLP items of a header, each with its own RLP header.
+    pub(crate) fn header_items(header: &alloy_consensus::Header) -> Vec<Vec<u8>> {
+        let encoded = alloy_rlp::encode(header);
+        let mut payload = encoded.as_slice();
+        let list = alloy_rlp::Header::decode(&mut payload).unwrap();
+        assert!(list.list);
+        let mut rest = &payload[..list.payload_length];
+        let mut items = Vec::new();
+        while !rest.is_empty() {
+            let start = rest;
+            let item = alloy_rlp::Header::decode(&mut rest).unwrap();
+            let len = start.len() - rest.len() + item.payload_length;
+            items.push(start[..len].to_vec());
+            rest = &rest[item.payload_length..];
+        }
+        items
     }
 
     #[test]
