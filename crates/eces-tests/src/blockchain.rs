@@ -78,16 +78,36 @@ pub struct DecodedBlock {
     pub transactions: Vec<Prices>,
 }
 
-/// The prices of a transaction.
+/// The prices of a transaction, and what tells a set code transaction's known failure.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Prices {
-    /// Gas price.
+    /// Chain id.
+    pub chain_id: Option<U256>,
+    /// The authorizations of a set code transaction.
+    pub authorization_list: Option<Vec<IgnoredAny>>,
+    /// Gas price; a value above 256 bits is `U256::MAX`.
+    #[serde(default, deserialize_with = "saturating")]
     pub gas_price: Option<U256>,
     /// Fee cap.
+    #[serde(default, deserialize_with = "saturating")]
     pub max_fee_per_gas: Option<U256>,
     /// Priority fee cap.
+    #[serde(default, deserialize_with = "saturating")]
     pub max_priority_fee_per_gas: Option<U256>,
+}
+
+/// A hex quantity, `U256::MAX` when it does not fit in 256 bits.
+fn saturating<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<U256>, D::Error> {
+    let Some(text) = Option::<String>::deserialize(deserializer)? else { return Ok(None) };
+    let digits = text.strip_prefix("0x").ok_or_else(|| serde::de::Error::custom("not hex"))?;
+    let digits = digits.trim_start_matches('0');
+    if digits.len() > 64 {
+        return Ok(Some(U256::MAX));
+    }
+    U256::from_str_radix(if digits.is_empty() { "0" } else { digits }, 16)
+        .map(Some)
+        .map_err(serde::de::Error::custom)
 }
 
 impl Block {
@@ -98,10 +118,21 @@ impl Block {
         let transactions = self.rlp_decoded.iter().flat_map(|block| &block.transactions);
         if self.expect_exception.as_deref() == Some(INVALID_RECEIPTS_ROOT) && number < atlantis {
             Some(KnownFailure::ReceiptsRootBeforeAtlantis)
-        } else if transactions.into_iter().any(|tx| {
-            known::above_u128([tx.gas_price, tx.max_fee_per_gas, tx.max_priority_fee_per_gas])
-        }) {
+        } else if !known::names_price_overflow(self.expect_exception.as_deref()) &&
+            transactions.clone().any(|tx| {
+                known::above_u128([tx.gas_price, tx.max_fee_per_gas, tx.max_priority_fee_per_gas])
+            })
+        {
             Some(KnownFailure::GasPriceAboveU128)
+        } else if transactions.into_iter().any(|tx| {
+            known::empty_authorizations_on_another_chain(
+                tx.authorization_list.as_ref().map(Vec::len),
+                tx.chain_id,
+                CHAIN_ID,
+                self.expect_exception.as_deref(),
+            )
+        }) {
+            Some(KnownFailure::EmptyAuthorizationListBeforeChainId)
         } else {
             None
         }

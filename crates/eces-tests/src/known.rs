@@ -3,10 +3,11 @@
 //! passing or failing otherwise fails the test, so a fix of the cause shows up as a failure to
 //! clean up. The checks after it run wherever they still mean something.
 
-use crate::exec::{Failure, Rejection};
+use crate::exec::{handler_error, Failure, Rejection};
 use alloy_eips::eip2718::Eip2718Error;
 use alloy_primitives::{Address, U256};
 use ef_tests::models::Account;
+use evm2::registry::HandlerError;
 use std::{
     collections::BTreeMap,
     io::Write,
@@ -16,6 +17,9 @@ use std::{
 
 /// The `expectException` of a block with an invalid receipts root.
 pub const INVALID_RECEIPTS_ROOT: &str = "BlockException.INVALID_RECEIPTS_ROOT";
+
+/// The exception of a transaction with another chain id.
+pub const INVALID_CHAINID: &str = "TransactionException.INVALID_CHAINID";
 
 /// A failure a case is expected to have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -30,6 +34,9 @@ pub enum KnownFailure {
     /// A gas price above 2^128, which alloy's transaction types cannot hold: refused when
     /// decoding instead of for lack of funds, which no balance on Ethereum Classic could cover.
     GasPriceAboveU128,
+    /// A set code transaction with an empty authorization list and another chain id: evm2
+    /// refuses the empty list before it checks the chain id, the reason the fixtures name.
+    EmptyAuthorizationListBeforeChainId,
 }
 
 impl KnownFailure {
@@ -54,6 +61,14 @@ impl KnownFailure {
             ) => expected
                 .split('|')
                 .any(|name| name == "TransactionException.INSUFFICIENT_ACCOUNT_FUNDS"),
+            // Refused for the empty list, where the fixture expects the chain id.
+            (
+                Self::EmptyAuthorizationListBeforeChainId,
+                Failure::Refused(Some(expected), Rejection::Execution(err)),
+            ) => {
+                matches!(handler_error(err), Some(HandlerError::EmptyAuthorizationList)) &&
+                    expected.split('|').any(|name| name == INVALID_CHAINID)
+            }
             _ => false,
         }
     }
@@ -64,6 +79,9 @@ impl KnownFailure {
             Self::ReceiptsRootBeforeAtlantis => "invalid receipts root accepted before Atlantis",
             Self::StorageDroppedOnCreation => "state root mismatch from evm2 dropping storage",
             Self::GasPriceAboveU128 => "gas price above 2^128 refused at decoding",
+            Self::EmptyAuthorizationListBeforeChainId => {
+                "empty authorization list refused before the chain id"
+            }
         }
     }
 
@@ -104,6 +122,31 @@ pub fn dropped_storage(
         })
         .map(|(address, _)| *address)
         .collect()
+}
+
+/// Whether a set code transaction has an empty authorization list and a chain id other than
+/// `chain_id`, and is expected to be refused for the chain id.
+pub fn empty_authorizations_on_another_chain(
+    authorizations: Option<usize>,
+    tx_chain_id: Option<U256>,
+    chain_id: u64,
+    expected: Option<&str>,
+) -> bool {
+    authorizations == Some(0) &&
+        tx_chain_id.is_some_and(|id| id != U256::from(chain_id)) &&
+        expected.is_some_and(|expected| expected.split('|').any(|name| name == INVALID_CHAINID))
+}
+
+/// Whether `expected` names the overflow of a price, which a decoding overflow explains.
+pub fn names_price_overflow(expected: Option<&str>) -> bool {
+    expected.is_some_and(|expected| {
+        expected.split('|').any(|name| {
+            matches!(
+                name,
+                "TransactionException.GASPRICE_OVERFLOW" | "TransactionException.PRIORITY_OVERFLOW"
+            )
+        })
+    })
 }
 
 /// Whether a gas price exceeds `u128::MAX`.
@@ -172,6 +215,26 @@ mod tests {
             "TransactionException.INTRINSIC_GAS_TOO_LOW",
             alloy_rlp::Error::Overflow
         )));
+
+        let order = KnownFailure::EmptyAuthorizationListBeforeChainId;
+        let executed = |expected: &str, error: HandlerError| {
+            let error = evm2::block::BlockValidationError::other(error);
+            let error = evm2::block::BlockExecutionError::Validation(error);
+            Failure::Refused(Some(expected.into()), Rejection::Execution(error))
+        };
+        let empty = HandlerError::EmptyAuthorizationList;
+        assert!(order.is_confirmed_by(&executed(INVALID_CHAINID, empty)));
+        assert!(!order.is_confirmed_by(&executed(INVALID_CHAINID, HandlerError::MissingChainId)));
+        assert!(!order.is_confirmed_by(&executed(
+            "TransactionException.TYPE_4_EMPTY_AUTHORIZATION_LIST",
+            HandlerError::EmptyAuthorizationList
+        )));
+        let other = Some(U256::from(62));
+        assert!(empty_authorizations_on_another_chain(Some(0), other, 61, Some(INVALID_CHAINID)));
+        assert!(!empty_authorizations_on_another_chain(Some(1), other, 61, Some(INVALID_CHAINID)));
+        let own = Some(U256::from(61));
+        assert!(!empty_authorizations_on_another_chain(Some(0), own, 61, Some(INVALID_CHAINID)));
+        assert!(!empty_authorizations_on_another_chain(Some(0), other, 61, None));
     }
 
     #[test]

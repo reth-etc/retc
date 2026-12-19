@@ -6,8 +6,9 @@
 #
 # Usage: scripts/fetch-eces-tests.sh
 #
-# `eces-rev` holds `<release tag> <sha256 of fixtures.tar.gz>`, for example `tests@v0.1.0 <sha>`:
-# the release of https://github.com/classix-dev/ethereum-classic-execution-specs whose asset
+# `eces-rev` holds `<release tag> <sha256 of fixtures.tar.gz>`, for example
+# `tests-wasp@v0.1.0 <sha>`: the release of
+# https://github.com/classix-dev/ethereum-classic-execution-specs whose asset
 # `fixtures.tar.gz` is fetched. The download is refused unless its SHA-256 is the pinned one, and
 # nothing is extracted before that. A directory that already holds that release is left alone.
 # To move to another release, change the pin in `eces-rev` and run the script again.
@@ -27,8 +28,8 @@ fail() {
 [[ -f eces-rev ]] || fail "$root/eces-rev is missing"
 [[ "$(wc -l < eces-rev)" -eq 1 ]] || fail "eces-rev must be one line"
 read -r tag sha extra < eces-rev || true
-[[ -z "${extra:-}" && "${tag:-}" =~ ^tests@v[0-9]+\.[0-9]+\.[0-9]+$ && "${sha:-}" =~ ^[0-9a-f]{64}$ ]] ||
-  fail "eces-rev must hold '<tests@vX.Y.Z> <64-hex sha256>'"
+[[ -z "${extra:-}" && "${tag:-}" =~ ^tests(-[a-z0-9]+)*@v[0-9]+\.[0-9]+\.[0-9]+$ && "${sha:-}" =~ ^[0-9a-f]{64}$ ]] ||
+  fail "eces-rev must hold '<tests[-name]@vX.Y.Z> <64-hex sha256>'"
 
 dest="crates/eces-tests/eces-fixtures"
 stamp="$dest/.eces-rev"

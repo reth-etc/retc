@@ -36,7 +36,7 @@ None of these changes has been proposed yet, so Retc carries the code that stand
 | 17. alloy `mixhash` alias | inline in `crates/etc-chainspec/src/genesis_format.rs` (`read_mixhash`) and `read_genesis` with its call in `parser.rs` | about 20 |
 | not listed: structured invalid-payload answer | `crates/etc-consensus/src/shim/engine_error.rs` | 51 (33) |
 | **Total, modules** | | **1344 (1006)** |
-| not listed: generic `run_case` in `ef-tests` | `crates/eces-tests/src/shim/run_case.rs` (test code, not shipped in the binary, not counted in the total) | 446 (362) |
+| not listed: generic `run_case` in `ef-tests` | `crates/eces-tests/src/shim/run_case.rs` (test code, not shipped in the binary, not counted in the total) | 455 (370) |
 
 Item 9 is test-only: the retry is about 25 lines of test code (`a_far_chain_survives_a_restart_between_chunks`), not counted in the total.
 
@@ -376,7 +376,7 @@ or a `request_handler` hook on `start_network_with_policies`. The engine tree al
 
 **Affected files.** `crates/evm2/src/evm/state/mod.rs` (`finalize_transaction_`), `crates/evm2/src/evm/state/stream.rs`, `crates/evm2/src/block/state.rs`.
 
-**In Retc today.** No shim and no code in the node: the case cannot arise on Ethereum Classic mainnet or Mordor in practice ([known limitations](architecture/README.md#known-limitations)). 206 blockchain cases and 182 state test entries of the ECES fixtures hit it and fail with a state root mismatch; `KnownFailure::StorageDroppedOnCreation` in `crates/eces-tests/src/known.rs` expects exactly that, found from the fixture alone (an account of the pre state with a zero nonce, no code and a slot the final state lacks), and confirms it by the state root the run gets once that account's storage is wiped. To remove: when the evm2 version Reth uses has the fix, delete that variant, its arms, `dropped_storage` and `StateRootMismatch::if_wiped` with what computes it; the run then fails on every such case until the variant is gone.
+**In Retc today.** No shim and no code in the node: the case cannot arise on Ethereum Classic mainnet or Mordor in practice ([known limitations](architecture/README.md#known-limitations)). 234 blockchain cases and 208 state test entries of the ECES fixtures hit it and fail with a state root mismatch; `KnownFailure::StorageDroppedOnCreation` in `crates/eces-tests/src/known.rs` expects exactly that, found from the fixture alone (an account of the pre state with a zero nonce, no code and a slot the final state lacks), and confirms it by the state root the run gets once that account's storage is wiped. To remove: when the evm2 version Reth uses has the fix, delete that variant, its arms, `dropped_storage` and `StateRootMismatch::if_wiped` with what computes it; the run then fails on every such case until the variant is gone.
 
 ---
 

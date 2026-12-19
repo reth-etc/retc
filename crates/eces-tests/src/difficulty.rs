@@ -65,10 +65,10 @@ impl Format for DifficultyTests {
     }
 }
 
-/// The block at which `fork` activates on mainnet.
-const fn mainnet_activation(fork: Fork) -> u64 {
+/// The block at which `fork` activates on mainnet, `None` for a fork not scheduled there.
+const fn mainnet_activation(fork: Fork) -> Option<u64> {
     let blocks = EtcForkBlocks::classic();
-    let block = match fork {
+    match fork {
         Fork::Frontier => Some(0),
         Fork::Homestead => blocks.homestead,
         Fork::GasReprice => blocks.gas_reprice,
@@ -82,8 +82,8 @@ const fn mainnet_activation(fork: Fork) -> u64 {
         Fork::Magneto => blocks.magneto,
         Fork::Mystique => blocks.mystique,
         Fork::Spiral => blocks.spiral,
-    };
-    block.expect("every fork is scheduled on mainnet")
+        Fork::Wasp => blocks.wasp,
+    }
 }
 
 fn run_vector(
@@ -100,7 +100,7 @@ fn run_vector(
     let active = Fork::ALL
         .into_iter()
         .rev()
-        .find(|candidate| mainnet_activation(*candidate) <= number)
+        .find(|candidate| mainnet_activation(*candidate).is_some_and(|block| block <= number))
         .expect("Frontier is active from block 0");
     if active != fork {
         return Err(format!("block {number} is in {active} on mainnet, not in {fork}"));

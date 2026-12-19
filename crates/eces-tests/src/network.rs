@@ -44,11 +44,13 @@ pub enum Fork {
     Mystique,
     /// Spiral.
     Spiral,
+    /// Wasp.
+    Wasp,
 }
 
 impl Fork {
     /// Every fork, in activation order.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Frontier,
         Self::Homestead,
         Self::GasReprice,
@@ -62,6 +64,7 @@ impl Fork {
         Self::Magneto,
         Self::Mystique,
         Self::Spiral,
+        Self::Wasp,
     ];
 
     /// The name the fixtures give the fork.
@@ -80,6 +83,7 @@ impl Fork {
             Self::Magneto => "Magneto",
             Self::Mystique => "Mystique",
             Self::Spiral => "Spiral",
+            Self::Wasp => "Wasp",
         }
     }
 
@@ -93,23 +97,30 @@ impl Fork {
         Self::ALL.into_iter().find(|fork| fork.name() == name)
     }
 
-    /// The key of the fork's activation block in the `config` [`EtcChainSpec::from_genesis`]
-    /// reads. Frontier is active from genesis and has none.
-    const fn genesis_key(self) -> Option<&'static str> {
+    /// The keys of the fork's activation block in the `config` [`EtcChainSpec::from_genesis`]
+    /// reads. Frontier is active from genesis and has none; Wasp has one per EIP.
+    const fn genesis_keys(self) -> &'static [&'static str] {
         match self {
-            Self::Frontier => None,
-            Self::Homestead => Some("homesteadBlock"),
-            Self::GasReprice => Some("ecip1015Block"),
-            Self::DieHard => Some("dieHardBlock"),
-            Self::Gotham => Some("gothamBlock"),
-            Self::DefuseDifficultyBomb => Some("ecip1041Block"),
-            Self::Atlantis => Some("atlantisBlock"),
-            Self::Agharta => Some("aghartaBlock"),
-            Self::Phoenix => Some("phoenixBlock"),
-            Self::Thanos => Some("thanosBlock"),
-            Self::Magneto => Some("magnetoBlock"),
-            Self::Mystique => Some("mystiqueBlock"),
-            Self::Spiral => Some("spiralBlock"),
+            Self::Frontier => &[],
+            Self::Homestead => &["homesteadBlock"],
+            Self::GasReprice => &["ecip1015Block"],
+            Self::DieHard => &["dieHardBlock"],
+            Self::Gotham => &["gothamBlock"],
+            Self::DefuseDifficultyBomb => &["ecip1041Block"],
+            Self::Atlantis => &["atlantisBlock"],
+            Self::Agharta => &["aghartaBlock"],
+            Self::Phoenix => &["phoenixBlock"],
+            Self::Thanos => &["thanosBlock"],
+            Self::Magneto => &["magnetoBlock"],
+            Self::Mystique => &["mystiqueBlock"],
+            Self::Spiral => &["spiralBlock"],
+            Self::Wasp => &[
+                "eip1153FBlock",
+                "eip1559FBlock",
+                "eip5656FBlock",
+                "eip6780FBlock",
+                "eip7702FBlock",
+            ],
         }
     }
 }
@@ -164,6 +175,20 @@ impl Network {
         })
     }
 
+    /// The network of the fixture directory `for_<directory>`.
+    pub fn from_directory(directory: &str) -> Option<Self> {
+        Self::all().find(|network| network.to_string().to_lowercase() == directory)
+    }
+
+    /// The fork active at block `number`.
+    pub fn fork_at(self, number: u64) -> Fork {
+        Fork::ALL
+            .into_iter()
+            .rev()
+            .find(|fork| self.activation(*fork).is_some_and(|block| block <= number))
+            .expect("Frontier is active from block 0")
+    }
+
     /// The activation block of `fork`, `None` when the network never reaches it.
     pub fn activation(self, fork: Fork) -> Option<u64> {
         match self {
@@ -193,8 +218,10 @@ impl Network {
         let mut config = serde_json::Map::new();
         config.insert("chainId".into(), CHAIN_ID.into());
         for fork in Fork::ALL {
-            if let (Some(key), Some(block)) = (fork.genesis_key(), self.activation(fork)) {
-                config.insert(key.into(), block.into());
+            if let Some(block) = self.activation(fork) {
+                for key in fork.genesis_keys() {
+                    config.insert((*key).into(), block.into());
+                }
             }
         }
         let genesis: Genesis = serde_json::from_value(serde_json::json!({
@@ -248,13 +275,14 @@ mod tests {
             Fork::Magneto => spec.etc_fork_activation(EtcHardfork::Magneto),
             Fork::Mystique => spec.etc_fork_activation(EtcHardfork::Mystique),
             Fork::Spiral => spec.etc_fork_activation(EtcHardfork::Spiral),
+            Fork::Wasp => spec.etc_fork_activation(EtcHardfork::Wasp),
         };
         condition.block_number()
     }
 
     #[test]
     fn every_name_round_trips() {
-        assert_eq!(Network::all().count(), 25);
+        assert_eq!(Network::all().count(), 27);
         for network in Network::all() {
             assert_eq!(Network::from_name(&network.to_string()), Some(network));
         }
@@ -268,6 +296,8 @@ mod tests {
             "Constantinople",
             "Spiral2",
             "SpiralToHomesteadAt5",
+            "WaspToSpiralAt5",
+            "SpiralToWaspAt6",
             "FrontierToHomesteadAt6",
             "FrontierToGasRepriceAt5",
         ] {

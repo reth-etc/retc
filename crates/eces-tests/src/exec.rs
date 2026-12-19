@@ -87,6 +87,8 @@ pub struct BlockEnv {
     pub gas_limit: u64,
     /// Timestamp.
     pub timestamp: u64,
+    /// Base fee, from Wasp.
+    pub base_fee: Option<u64>,
 }
 
 /// The state root computed for a block or transaction is not the expected one. `if_wiped` is the
@@ -116,6 +118,15 @@ impl fmt::Display for StateRootMismatch {
 pub enum Rejection {
     /// The bytes do not decode: the error of the transaction's own type when there is one.
     Decode(Eip2718Error),
+    /// The header of a block does not decode: a field in the wrong place or of the wrong size.
+    HeaderDecode(alloy_rlp::Error),
+    /// A set code transaction that does not decode for a fault of its own kind.
+    SetCode {
+        /// Where it fails.
+        fault: SetCodeFault,
+        /// The decoding error.
+        error: Eip2718Error,
+    },
     /// The signature recovers to no sender.
     Recovery(RecoveryError),
     /// The EVM or the block executor refused it.
@@ -132,6 +143,10 @@ impl fmt::Display for Rejection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Decode(err) => write!(f, "decoding failed: {err:?}"),
+            Self::HeaderDecode(err) => write!(f, "the header does not decode: {err:?}"),
+            Self::SetCode { fault, error } => {
+                write!(f, "decoding the set code transaction failed ({fault:?}): {error:?}")
+            }
             Self::Recovery(err) => write!(f, "sender recovery failed: {err}"),
             Self::Execution(err) => write!(f, "execution refused it: {err}"),
             Self::Consensus(err) => write!(f, "the consensus refused it: {err}"),
@@ -152,6 +167,7 @@ impl Rejection {
                 match self {
                     Self::Consensus(err) => block_exception(err, name),
                     Self::StateRoot(_) => name == "INVALID_STATE_ROOT",
+                    Self::HeaderDecode(_) => name == "INCORRECT_BLOCK_FORMAT",
                     _ => false,
                 }
             } else {
@@ -163,6 +179,13 @@ impl Rejection {
     fn is_transaction_exception(&self, name: &str) -> bool {
         match self {
             Self::Decode(err) => decoding_exception(err, name),
+            Self::SetCode { fault, .. } => {
+                name == match fault {
+                    SetCodeFault::Creation => "TYPE_4_TX_CONTRACT_CREATION",
+                    SetCodeFault::AuthorizationFormat => "TYPE_4_INVALID_AUTHORIZATION_FORMAT",
+                    SetCodeFault::AuthoritySignature => "TYPE_4_INVALID_AUTHORITY_SIGNATURE",
+                }
+            }
             Self::Recovery(_) => name == "INVALID_SIGNATURE_VRS",
             Self::Execution(BlockExecutionError::Validation(
                 BlockValidationError::TransactionGasLimitMoreThanAvailableBlockGas { .. },
@@ -179,7 +202,9 @@ impl Rejection {
                     _ => false,
                 }
             }
-            Self::Consensus(_) | Self::StateRoot(_) | Self::Other(_) => false,
+            Self::Consensus(_) | Self::StateRoot(_) | Self::HeaderDecode(_) | Self::Other(_) => {
+                false
+            }
         }
     }
 }
@@ -229,6 +254,8 @@ fn decoding_exception(err: &Eip2718Error, name: &str) -> bool {
                 name,
                 "VALUE_OVERFLOW" |
                     "NONCE_OVERFLOW" |
+                    "GASPRICE_OVERFLOW" |
+                    "PRIORITY_OVERFLOW" |
                     "RLP_INVALID_NONCE" |
                     "RLP_INVALID_SIGNATURE_R" |
                     "RLP_INVALID_SIGNATURE_S"
@@ -262,6 +289,8 @@ fn block_exception(err: &ConsensusError, name: &str) -> bool {
         ConsensusError::ParentHashMismatch(_) | ConsensusError::ParentUnknown { .. } => {
             "UNKNOWN_PARENT"
         }
+        ConsensusError::BaseFeeDiff(_) => "INVALID_BASEFEE_PER_GAS",
+        ConsensusError::BaseFeeMissing |
         ConsensusError::WithdrawalsRootUnexpected |
         ConsensusError::BodyWithdrawalsUnexpected |
         ConsensusError::BlobGasUsedUnexpected |
@@ -271,8 +300,11 @@ fn block_exception(err: &ConsensusError, name: &str) -> bool {
         ConsensusError::BlockAccessListHashUnexpected |
         ConsensusError::SlotNumberUnexpected => "INCORRECT_BLOCK_FORMAT",
         ConsensusError::Other(err) => match err.downcast_ref::<EtcConsensusError>() {
+            // An uncle whose parent is an ancestor of another number has an incorrect parent.
             Some(EtcConsensusError::UncleHeader { source, .. }) => {
-                return block_exception(source, name)
+                return block_exception(source, name) ||
+                    (matches!(**source, ConsensusError::ParentBlockNumberMismatch { .. }) &&
+                        name == "UNCLE_PARENT_INCORRECT")
             }
             Some(
                 EtcConsensusError::DifficultyMismatch { .. } | EtcConsensusError::ZeroDifficulty,
@@ -303,7 +335,7 @@ fn uncle_exception(err: &UncleError, name: &str) -> bool {
     }
 }
 
-fn handler_error(err: &BlockExecutionError) -> Option<&HandlerError> {
+pub(crate) fn handler_error(err: &BlockExecutionError) -> Option<&HandlerError> {
     match err {
         BlockExecutionError::Validation(BlockValidationError::InvalidTx { error, .. }) => {
             error.as_any().downcast_ref::<HandlerError>()
@@ -330,6 +362,8 @@ fn evm_exception(err: &HandlerError) -> Option<&'static str> {
         HandlerError::RejectCallerWithCode => "SENDER_NOT_EOA",
         HandlerError::NonceOverflow => "NONCE_IS_MAX",
         HandlerError::CreateInitCodeSizeLimit { .. } => "INITCODE_SIZE_EXCEEDED",
+        HandlerError::PriorityFeeGreaterThanMaxFee => "PRIORITY_GREATER_THAN_MAX_FEE_PER_GAS",
+        HandlerError::EmptyAuthorizationList => "TYPE_4_EMPTY_AUTHORIZATION_LIST",
         _ => return None,
     })
 }
@@ -406,8 +440,102 @@ pub fn decode_transaction(bytes: &[u8]) -> Result<TransactionSigned, Rejection> 
             Some(4) => Signed::<TxEip7702>::decode_2718_exact(bytes).err(),
             _ => None,
         };
-        Rejection::Decode(own.unwrap_or(err))
+        let error = own.unwrap_or(err);
+        match set_code_fault(bytes) {
+            Some(fault) => Rejection::SetCode { fault, error },
+            None => Rejection::Decode(error),
+        }
     })
+}
+
+/// The decoding error of the header of the block `rlp`, if the block is a list whose first item
+/// does not decode as a header.
+pub fn header_error(mut rlp: &[u8]) -> Option<alloy_rlp::Error> {
+    use alloy_rlp::{Decodable, Header as Item};
+    Item::decode(&mut rlp).ok().filter(|item| item.list)?;
+    Header::decode(&mut rlp).err()
+}
+
+/// Where a set code transaction that does not decode fails, as the fixtures name it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetCodeFault {
+    /// It has no recipient.
+    Creation,
+    /// Its authorization list, or the framing of the transaction around it, is malformed.
+    AuthorizationFormat,
+    /// A well-formed authorization tuple has a signature that does not decode.
+    AuthoritySignature,
+}
+
+/// The fault of a set code transaction that does not decode, when its fields before the recipient
+/// decode; `None` when the fault is its own signature's, or not one of [`SetCodeFault`].
+fn set_code_fault(bytes: &[u8]) -> Option<SetCodeFault> {
+    use alloy_eips::eip2930::AccessList;
+    use alloy_rlp::{Decodable, Header as Item, EMPTY_STRING_CODE};
+    use SetCodeFault::{AuthoritySignature, AuthorizationFormat, Creation};
+
+    /// The payload of the list item at the start of `buf`, which it advances past the item.
+    fn list<'a>(buf: &mut &'a [u8]) -> Option<&'a [u8]> {
+        let item = Item::decode(buf).ok().filter(|item| item.list)?;
+        let payload = buf.get(..item.payload_length)?;
+        *buf = &buf[item.payload_length..];
+        Some(payload)
+    }
+
+    /// The number of items in `buf`, `None` if they are not well framed.
+    fn count(mut buf: &[u8]) -> Option<usize> {
+        let mut count = 0;
+        while !buf.is_empty() {
+            let item = Item::decode(&mut buf).ok()?;
+            buf = buf.get(item.payload_length..)?;
+            count += 1;
+        }
+        Some(count)
+    }
+
+    // The outer list's payload, which may be truncated or followed by more bytes.
+    let rest = bytes.strip_prefix(&[4])?;
+    let mut fields = match *rest.first()? {
+        0xc0..=0xf7 => &rest[1..],
+        long @ 0xf8.. => rest.get(1 + usize::from(long - 0xf7)..)?,
+        _ => return None,
+    };
+    u64::decode(&mut fields).ok()?;
+    u64::decode(&mut fields).ok()?;
+    u128::decode(&mut fields).ok()?;
+    u128::decode(&mut fields).ok()?;
+    u64::decode(&mut fields).ok()?;
+    if fields.first() == Some(&EMPTY_STRING_CODE) {
+        return Some(Creation);
+    }
+    Address::decode(&mut fields).ok()?;
+    U256::decode(&mut fields).ok()?;
+    Bytes::decode(&mut fields).ok()?;
+    AccessList::decode(&mut fields).ok()?;
+
+    let Some(mut tuples) = list(&mut fields) else { return Some(AuthorizationFormat) };
+    while !tuples.is_empty() {
+        let Some(mut tuple) = list(&mut tuples) else { return Some(AuthorizationFormat) };
+        if U256::decode(&mut tuple).is_err() ||
+            Address::decode(&mut tuple).is_err() ||
+            u64::decode(&mut tuple).is_err() ||
+            count(tuple) != Some(3)
+        {
+            return Some(AuthorizationFormat);
+        }
+        if u8::decode(&mut tuple).is_err() ||
+            U256::decode(&mut tuple).is_err() ||
+            U256::decode(&mut tuple).is_err()
+        {
+            return Some(AuthoritySignature);
+        }
+    }
+    // The transaction's own signature: three items, which fail for a reason of their own.
+    if count(fields) == Some(3) {
+        None
+    } else {
+        Some(AuthorizationFormat)
+    }
 }
 
 /// A transaction that ran.
@@ -476,6 +604,7 @@ pub fn execute(
         difficulty: env.difficulty,
         gas_limit: env.gas_limit,
         timestamp: env.timestamp,
+        base_fee_per_gas: env.base_fee,
         ommers_hash: EMPTY_OMMER_ROOT_HASH,
         ..Default::default()
     };
