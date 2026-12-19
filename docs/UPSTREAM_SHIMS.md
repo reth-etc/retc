@@ -18,7 +18,7 @@ None of these changes has been proposed yet, so Retc carries the code that stand
 | 4. `Status` total difficulty | `crates/etc-network/src/shim/status_td.rs` | 292 (223) |
 | 5. Ancestor-aware validation | `crates/etc-consensus/src/shim/ancestors.rs` (entangled with `EtcConsensus`, see below) | 70 (39) |
 | 6. `daoForkSupport: false` | none: `EtcChainSpec` builds its fork list itself, which ETC needs anyway | 0 |
-| 7. evm2 `BASEFEE` gate | `crates/etc-evm/src/shim/spiral_opcodes.rs` | 32 (18) |
+| 7. evm2 `BASEFEE` and blob opcode gates | `crates/etc-evm/src/shim/opcodes.rs` | 54 (33) |
 | 8. Peer scoring presets | `crates/etc-network/src/shim/peers_config.rs` | 39 (19) |
 | 8. Gas price over empty blocks | `crates/etc-node/src/gas_price.rs` | 197 (161) |
 | 8. Pool validator hook and re-injection depth | `crates/etc-node/src/shim/pool_builder.rs` | 118 (90) |
@@ -35,7 +35,7 @@ None of these changes has been proposed yet, so Retc carries the code that stand
 | 16. evm2 storage wipe on creation | none: the ECES fixtures it affects, blockchain and state tests, are expected failures in `crates/eces-tests/src/known.rs` (`KnownFailure`, test code) | 0 |
 | 17. alloy `mixhash` alias | inline in `crates/etc-chainspec/src/genesis_format.rs` (`read_mixhash`) and `read_genesis` with its call in `parser.rs` | about 20 |
 | not listed: structured invalid-payload answer | `crates/etc-consensus/src/shim/engine_error.rs` | 51 (33) |
-| **Total, modules** | | **1322 (991)** |
+| **Total, modules** | | **1344 (1006)** |
 | not listed: generic `run_case` in `ef-tests` | `crates/eces-tests/src/shim/run_case.rs` (test code, not shipped in the binary, not counted in the total) | 446 (362) |
 
 Item 9 is test-only: the retry is about 25 lines of test code (`a_far_chain_survives_a_restart_between_chunks`), not counted in the total.
@@ -203,15 +203,15 @@ pub trait FullConsensus<N: NodePrimitives> {
 
 ---
 
-## 7. evm2: gate `BASEFEE` behind a feature or allow removing an opcode
+## 7. evm2: gate `BASEFEE` and the blob opcodes behind features or allow removing an opcode
 
-**Problem.** (Against `alloy-rs/evm2`.) Opcode tables are compile-time per base `SpecId`: `LONDON` adds `BASEFEE` and `SHANGHAI` adds `PUSH0` (`crates/evm2/src/version/mod.rs:749-781`). A Shanghai-subset fork without EIP-3198 (ETC Spiral) must build a custom `EvmConfig` overlay over the `SHANGHAI` table and replace 0x48 with `instructions::invalid`. That works with public API (`OpcodeConfig::base`, `set_instruction`, `ExecutionConfig::for_config`) but leaves `is_defined(0x48)` true and forces the JIT to treat the table as custom.
+**Problem.** (Against `alloy-rs/evm2`.) Opcode tables are compile-time per base `SpecId`: `LONDON` adds `BASEFEE`, `SHANGHAI` adds `PUSH0` and `CANCUN` adds `BLOBHASH` and `BLOBBASEFEE` with `TLOAD`, `TSTORE` and `MCOPY` (`crates/evm2/src/version/mod.rs:749-803`). A Shanghai-subset fork without EIP-3198 (ETC Spiral) must build a custom `EvmConfig` overlay over the `SHANGHAI` table and replace 0x48 with `instructions::invalid`, and a Prague-subset fork without EIP-3198, EIP-4844 and EIP-7516 (ETC Wasp) the same over the `PRAGUE` table for 0x48, 0x49 and 0x4a. That works with public API (`OpcodeConfig::base`, `set_instruction`, `ExecutionConfig::for_config`) but leaves `is_defined` true for those opcodes and forces the JIT to treat the tables as custom.
 
-**Proposed API.** `EvmFeatures::EIP3198` checked by the `BASEFEE` instruction (consistent with `EIP4399` gating `DIFFICULTY`, `crates/evm2/src/interpreter/instructions/block.rs:38-45`), or a public `OpcodeConfig::unset(opcode)`.
+**Proposed API.** `EvmFeatures::EIP3198`, `EIP4844` and `EIP7516` checked by the `BASEFEE`, `BLOBHASH` and `BLOBBASEFEE` instructions (consistent with `EIP4399` gating `DIFFICULTY`, `crates/evm2/src/interpreter/instructions/block.rs:38-45`), or a public `OpcodeConfig::unset(opcode)`.
 
 **Affected files.** `crates/evm2/src/version/{features.rs,mod.rs,opcode_config.rs}`, `crates/evm2/src/interpreter/instructions/block.rs`.
 
-**In Retc today.** `crates/etc-evm/src/shim/spiral_opcodes.rs` holds the Spiral opcode overlay (`SpiralEvmConfig`) and `spiral_execution_config`. `EtcEvmFactory::execution_config` in `factory.rs`, which stays with the transaction registry, has one branch that calls it. To remove: delete the module and that branch (with it the whole override), add `EvmFeatures::EIP3198` to `SPIRAL.remove` in `spec.rs` (or call `unset` there), and update `spiral_table_has_no_basefee`.
+**In Retc today.** `crates/etc-evm/src/shim/opcodes.rs` holds the Spiral and Wasp opcode overlays (`SpiralEvmConfig`, `WaspEvmConfig`) and their `spiral_execution_config` and `wasp_execution_config`. `EtcEvmFactory::execution_config` in `factory.rs`, which stays with the transaction registry and the precompiles, has one branch that calls each. To remove: delete the module and those branches (with them the whole override), add `EvmFeatures::EIP3198` to `SPIRAL.remove` and the three features to `WASP.remove` in `spec.rs` (or call `unset` there), and update `spiral_table_has_no_basefee` and `wasp_table_has_no_basefee_or_blob_opcodes`.
 
 ---
 
