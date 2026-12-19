@@ -1,11 +1,14 @@
 //! The ETC transaction pool policy: the pool accepts the types a block may include (type 0
-//! always, type 1 once the head is at Magneto, never types 2, 3 and 4), as blocks do through
-//! `etc_evm::etc_tx_registry`. A non-local transaction paying
+//! always, type 1 once the head is at Magneto, types 2 and 4 once it is at Wasp, never type 3), as
+//! blocks do through `etc_evm::etc_tx_registry`. A non-local transaction paying
 //! less than the miner's gas price ([`MinerGasPrice`]) or `--txpool.minimal-protocol-fee` is
 //! refused as underpriced; a local one may pay zero. The pool re-injects nothing after a reorg
 //! whose heads are more than 64 blocks apart, and is reconciled after a backfill run.
 
-use alloy_consensus::{constants::EIP2930_TX_TYPE_ID, BlockHeader, Transaction, Typed2718};
+use alloy_consensus::{
+    constants::{EIP1559_TX_TYPE_ID, EIP2930_TX_TYPE_ID, EIP7702_TX_TYPE_ID},
+    BlockHeader, Transaction, Typed2718,
+};
 use alloy_primitives::{Address, B256};
 use etc_mining::MinerGasPrice;
 use etc_sync::link::DriverEnd;
@@ -26,9 +29,10 @@ use std::time::Duration;
 use tracing::debug;
 
 /// Builds Reth's Ethereum validator restricted to the types an ETC block can include, refusing
-/// what `price` excludes and the non-local transactions paying less than `floor`. Type 1 is gated
-/// in the stateless hook, not by `no_eip2718`, which is fixed at build time: a node syncing from
-/// genesis would refuse it after Magneto until restarted.
+/// what `price` excludes and the non-local transactions paying less than `floor`. Types 1, 2 and
+/// 4 are gated in the stateless hook, not by the builder's switches, which are fixed at build
+/// time: a node syncing from genesis would refuse them after their fork until restarted. Reth
+/// keys type 4 on a timestamp Prague, so the validator is built with Prague on.
 pub(crate) fn etc_validator<C, Evm, S>(
     builder: EthTransactionValidatorBuilder<C, Evm>,
     blob_store: S,
@@ -44,7 +48,7 @@ where
         + 'static,
     S: BlobStore,
 {
-    let mut validator = builder.no_eip1559().no_eip4844().no_eip7702().build(blob_store);
+    let mut validator = builder.no_eip4844().set_prague(true).build(blob_store);
     let client = validator.client().clone();
     let locals = validator.local_transactions_config().clone();
     validator.set_additional_stateless_validation(move |origin, tx: &EthPooledTransaction| {
@@ -52,14 +56,26 @@ where
         if price.excludes(tx, local) || (!local && tx.max_fee_per_gas() < u128::from(floor)) {
             return Err(InvalidPoolTransactionError::Underpriced);
         }
-        if Typed2718::ty(tx) != EIP2930_TX_TYPE_ID {
+        let ty = Typed2718::ty(tx);
+        if ![EIP2930_TX_TYPE_ID, EIP1559_TX_TYPE_ID, EIP7702_TX_TYPE_ID].contains(&ty) {
             return Ok(());
         }
         let head = client.best_block_number().unwrap_or_default();
-        if client.chain_spec().is_berlin_active_at_block(head) {
+        let spec = client.chain_spec();
+        // London is Wasp's alias.
+        let (active, disabled) = match ty {
+            EIP2930_TX_TYPE_ID => {
+                (spec.is_berlin_active_at_block(head), InvalidTransactionError::Eip2930Disabled)
+            }
+            EIP1559_TX_TYPE_ID => {
+                (spec.is_london_active_at_block(head), InvalidTransactionError::Eip1559Disabled)
+            }
+            _ => (spec.is_london_active_at_block(head), InvalidTransactionError::Eip7702Disabled),
+        };
+        if active {
             Ok(())
         } else {
-            Err(InvalidTransactionError::Eip2930Disabled.into())
+            Err(disabled.into())
         }
     });
     validator
@@ -207,10 +223,11 @@ mod tests {
 
     const CHAIN_ID: u64 = 61_000;
     const MAGNETO: u64 = 2;
+    const WASP: u64 = 4;
 
     type Provider = MockEthProvider<reth_ethereum_primitives::EthPrimitives, EtcChainSpec>;
 
-    /// A chain with Magneto at block 2 and every earlier fork at genesis.
+    /// A chain with Magneto at block 2, Wasp at block 4 and every earlier fork at genesis.
     fn spec() -> EtcChainSpec {
         spec_with_gas_limit(8_000_000)
     }
@@ -231,7 +248,7 @@ mod tests {
             magneto: Some(MAGNETO),
             mystique: Some(MAGNETO),
             spiral: Some(MAGNETO),
-            wasp: None,
+            wasp: Some(WASP),
         };
         let params = EtcParams { network_id: CHAIN_ID, ..Default::default() };
         EtcChainSpec::new(Chain::from_id(CHAIN_ID), genesis, blocks, params)
@@ -379,6 +396,24 @@ mod tests {
         assert_eq!(
             disabled(refusal(&validator, set_code().await)),
             InvalidTransactionError::Eip7702Disabled
+        );
+    }
+
+    #[tokio::test]
+    async fn the_pool_accepts_dynamic_fee_and_set_code_transactions_once_the_head_is_at_wasp() {
+        let (provider, validator) = setup();
+        // The next block is Wasp, but the head is not.
+        set_head(&provider, WASP - 1);
+        assert_eq!(
+            disabled(refusal(&validator, dynamic_fee())),
+            InvalidTransactionError::Eip1559Disabled
+        );
+        set_head(&provider, WASP);
+        assert!(refusal(&validator, dynamic_fee()).is_none());
+        assert!(refusal(&validator, set_code().await).is_none());
+        assert_eq!(
+            disabled(refusal(&validator, blob().await)),
+            InvalidTransactionError::Eip4844Disabled
         );
     }
 
