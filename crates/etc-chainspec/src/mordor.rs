@@ -6,7 +6,7 @@ use crate::{
     EtcChainSpec, EtcForkBlocks, EtcParams,
 };
 use alloy_chains::Chain;
-use alloy_genesis::{ChainConfig, EthashConfig, Genesis};
+use alloy_genesis::Genesis;
 use alloy_primitives::{b256, hex, U256};
 use std::sync::{Arc, LazyLock};
 
@@ -23,20 +23,7 @@ pub const MORDOR_ECIP1017_ERA_ROUNDS: u64 = 2_000_000;
 pub fn mordor_genesis() -> Genesis {
     let blocks = EtcForkBlocks::mordor();
     Genesis {
-        config: ChainConfig {
-            chain_id: MORDOR_CHAIN_ID,
-            homestead_block: blocks.homestead,
-            eip150_block: blocks.gas_reprice,
-            eip155_block: blocks.die_hard,
-            eip158_block: blocks.atlantis,
-            byzantium_block: blocks.atlantis,
-            constantinople_block: blocks.agharta,
-            petersburg_block: blocks.agharta,
-            istanbul_block: blocks.phoenix,
-            berlin_block: blocks.magneto,
-            ethash: Some(EthashConfig {}),
-            ..Default::default()
-        },
+        config: blocks.chain_config(MORDOR_CHAIN_ID),
         nonce: 0,
         timestamp: 0x5d96_76db,
         // "phoenix chicken absurd banana"

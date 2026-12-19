@@ -2,6 +2,7 @@
 //! (which builds Reth's `ChainHardforks`, with Ethereum aliases where a fork is identical to an
 //! Ethereum one) and the `EtcHardforks` trait for what Reth's chain spec does not model.
 
+use alloy_genesis::{ChainConfig, EthashConfig};
 use alloy_primitives::B256;
 use reth_ethereum_forks::{
     hardfork, ChainHardforks, EthereumHardfork, EthereumHardforks, ForkCondition,
@@ -114,6 +115,25 @@ impl EtcForkBlocks {
             magneto: Some(3_985_893),
             mystique: Some(5_520_000),
             spiral: Some(9_957_000),
+        }
+    }
+
+    /// The genesis `config` of a network with these forks, as the built-in networks write it: the
+    /// Ethereum keys of the aliased forks and an empty `ethash`.
+    pub fn chain_config(&self, chain_id: u64) -> ChainConfig {
+        ChainConfig {
+            chain_id,
+            homestead_block: self.homestead,
+            eip150_block: self.gas_reprice,
+            eip155_block: self.die_hard,
+            eip158_block: self.atlantis,
+            byzantium_block: self.atlantis,
+            constantinople_block: self.agharta,
+            petersburg_block: self.agharta,
+            istanbul_block: self.phoenix,
+            berlin_block: self.magneto,
+            ethash: Some(EthashConfig {}),
+            ..Default::default()
         }
     }
 
