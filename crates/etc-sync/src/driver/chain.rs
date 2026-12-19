@@ -1461,7 +1461,7 @@ impl WorkRules {
 
 impl HeaderValidator<Header> for WorkRules {
     fn validate_header(&self, header: &SealedHeader) -> Result<(), ConsensusError> {
-        validate_header_without_seal(header.header())
+        validate_header_without_seal(header.header(), &**self.consensus.chain_spec())
     }
 
     fn validate_header_against_parent(
