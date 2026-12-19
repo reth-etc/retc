@@ -1,5 +1,5 @@
 //! Mapping of Ethereum Classic forks onto evm2 specs: forks that bundle the EIPs of an Ethereum
-//! fork map to its base spec; the three partial forks ([`DIE_HARD`], [`MYSTIQUE`], [`SPIRAL`])
+//! fork map to its base spec; the partial forks ([`DIE_HARD`], [`MYSTIQUE`], [`SPIRAL`], [`WASP`])
 //! are a base spec plus runtime [`EvmFeatures`] edits, because evm2 has one opcode table and
 //! `Version` per Ethereum fork and none matches them. [`etc_spec_at_block`] picks the spec.
 
@@ -38,6 +38,16 @@ pub const SPIRAL: EtcEvmSpec = EtcEvmSpec {
     eip3529_refunds: false,
 };
 
+/// Wasp (ECIP-1132): Prague without EIP-4399 and EIP-7623, so it adds EIP-1153, EIP-5656,
+/// EIP-6780 and EIP-7702 to Spiral. [`crate::EtcEvmFactory`] removes `BASEFEE`, `BLOBHASH` and
+/// `BLOBBASEFEE` from the opcode table and keeps the precompiles of Spiral.
+pub const WASP: EtcEvmSpec = EtcEvmSpec {
+    base: SpecId::PRAGUE,
+    remove: &[EvmFeatures::EIP4399, EvmFeatures::EIP7623],
+    add: &[],
+    eip3529_refunds: false,
+};
+
 /// An ETC execution spec: an evm2 base spec plus runtime feature edits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EtcEvmSpec {
@@ -63,7 +73,9 @@ pub fn etc_spec_at_block<C: EtcHardforks>(chain: &C, block_number: u64) -> EtcEv
     let etc = |fork| chain.is_etc_fork_active_at_block(fork, block_number);
     let plain = EtcEvmSpec::plain;
 
-    if etc(EtcHardfork::Spiral) {
+    if etc(EtcHardfork::Wasp) {
+        WASP
+    } else if etc(EtcHardfork::Spiral) {
         SPIRAL
     } else if etc(EtcHardfork::Mystique) {
         MYSTIQUE
@@ -84,6 +96,17 @@ pub fn etc_spec_at_block<C: EtcHardforks>(chain: &C, block_number: u64) -> EtcEv
         plain(SpecId::HOMESTEAD)
     } else {
         plain(SpecId::FRONTIER)
+    }
+}
+
+/// The fork whose block-level rules evm2's executor applies to a block of base spec `spec`. Wasp
+/// takes no system call of Cancun or Prague (EIP-4788, EIP-2935, EIP-7685), so its blocks follow
+/// Shanghai's, which have none either.
+pub const fn block_system_spec(spec: SpecId) -> SpecId {
+    if spec.enables(SpecId::CANCUN) {
+        SpecId::SHANGHAI
+    } else {
+        spec
     }
 }
 
@@ -198,6 +221,41 @@ mod tests {
         assert!(spiral.features.contains(EvmFeatures::EIP3529));
         assert!(Version::new(SpecId::SHANGHAI).features.contains(EvmFeatures::EIP4399));
         assert_eq!(etc_version_at_block(&*MORDOR, 9_957_000, 63).chain_id, 63);
+    }
+
+    #[test]
+    fn wasp_is_prague_without_prevrandao_and_the_calldata_floor() {
+        let blocks = etc_chainspec::EtcForkBlocks {
+            wasp: Some(30_000_000),
+            ..etc_chainspec::EtcForkBlocks::classic()
+        };
+        let chain = etc_chainspec::EtcChainSpec::new(
+            CLASSIC.inner.chain,
+            CLASSIC.inner.genesis.clone(),
+            blocks,
+            CLASSIC.params.clone(),
+        );
+        assert_eq!(etc_spec_at_block(&chain, 29_999_999), SPIRAL);
+        assert_eq!(etc_spec_at_block(&chain, 30_000_000), WASP);
+        let wasp = etc_version_at_block(&chain, 30_000_000, 61);
+        for feature in [
+            EvmFeatures::EIP3529,
+            EvmFeatures::EIP3541,
+            EvmFeatures::EIP3651,
+            EvmFeatures::EIP3860,
+            EvmFeatures::EIP6780,
+            EvmFeatures::EIP7702,
+            EvmFeatures::PRIORITY_FEE_CHECK,
+        ] {
+            assert!(wasp.features.contains(feature), "{feature:?}");
+        }
+        assert!(!wasp.features.contains(EvmFeatures::EIP4399));
+        assert!(!wasp.features.contains(EvmFeatures::EIP7623));
+        // The refunds of London, as Mystique has them.
+        assert_eq!(wasp.gas_params.get(GasId::MaxRefundQuotient), 5);
+        // Nothing is scheduled on the public networks.
+        assert_eq!(etc_spec_at_block(&*CLASSIC, u64::MAX), SPIRAL);
+        assert_eq!(etc_spec_at_block(&*MORDOR, u64::MAX), SPIRAL);
     }
 
     #[test]

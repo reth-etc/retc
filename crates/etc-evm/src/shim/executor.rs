@@ -51,6 +51,8 @@ impl<'a> EtcBlockExecutor<'a> {
             withdrawals: ctx.withdrawals.clone(),
         };
         inner.inner.start_block(ctx, EthBlockRules::default(), 0);
+        let spec = inner.evm().spec_id();
+        inner.set_spec_id(crate::spec::block_system_spec(spec));
         Self { inner, era }
     }
 }

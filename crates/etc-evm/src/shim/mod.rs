@@ -5,4 +5,4 @@
 
 pub mod config;
 pub mod executor;
-pub mod spiral_opcodes;
+pub mod opcodes;

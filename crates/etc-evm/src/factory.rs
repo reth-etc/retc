@@ -1,19 +1,22 @@
 //! The Ethereum Classic [`EvmFactory`]: the transaction handlers ETC accepts and the Spiral opcode
 //! table.
 
-use crate::{shim::spiral_opcodes::spiral_execution_config, spec::SPIRAL};
+use crate::{
+    shim::opcodes::{spiral_execution_config, wasp_execution_config},
+    spec::{SPIRAL, WASP},
+};
 use evm2::{
-    ethereum::{eip2930, legacy, TxEnvelope},
+    ethereum::{eip1559, eip2930, eip7702, legacy, TxEnvelope},
     handler::DefaultTxHandlerHooks,
     registry::{handler, TxRegistry},
-    BaseEvmTypes, EvmTypes, ExecutionConfig, SpecId, TxResult, Version,
+    BaseEvmTypes, EvmTypes, ExecutionConfig, Precompiles, SpecId, TxResult, Version,
 };
 use reth_evm_ethereum::EvmFactory;
 
-/// EVM factory for Ethereum Classic: registers only legacy and, from Magneto, EIP-2930
-/// transaction handlers (a type 2, 3 or 4 transaction makes the block invalid) and runs
-/// [`SPIRAL`] on a Shanghai opcode table without `BASEFEE`. Spec and `Version` come from
-/// [`crate::EtcEvmConfig`].
+/// EVM factory for Ethereum Classic: registers the transaction handlers of [`etc_tx_registry`]
+/// (any other type makes the block invalid), runs [`SPIRAL`] on a Shanghai opcode table without
+/// `BASEFEE` and [`WASP`] on a Prague one without `BASEFEE` and the blob opcodes, with the
+/// precompiles of Shanghai. Spec and `Version` come from [`crate::EtcEvmConfig`].
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct EtcEvmFactory;
@@ -29,6 +32,8 @@ impl EvmFactory for EtcEvmFactory {
     fn execution_config(&self, spec: SpecId, version: Version) -> ExecutionConfig<BaseEvmTypes> {
         if spec == SPIRAL.base {
             spiral_execution_config(version)
+        } else if spec == WASP.base {
+            wasp_execution_config(version)
         } else {
             ExecutionConfig::for_spec_and_version(spec, version)
         }
@@ -37,10 +42,15 @@ impl EvmFactory for EtcEvmFactory {
     fn tx_registry(&self, spec: SpecId) -> TxRegistry<BaseEvmTypes, TxResult<BaseEvmTypes>> {
         etc_tx_registry(spec)
     }
+
+    /// Wasp has no KZG (EIP-4844) or BLS12-381 (EIP-2537) precompile.
+    fn precompiles(&self, spec: SpecId) -> Precompiles<BaseEvmTypes> {
+        Precompiles::base(if spec == WASP.base { SpecId::SHANGHAI } else { spec })
+    }
 }
 
 /// Transaction handlers accepted on Ethereum Classic: legacy always, EIP-2930 from Berlin
-/// (Magneto); EIP-1559, EIP-4844 and EIP-7702 transactions are never valid.
+/// (Magneto), EIP-1559 and EIP-7702 from Prague (Wasp); EIP-4844 transactions are never valid.
 ///
 /// A protected legacy transaction before Die Hard is not refused here (`eth_call` requests
 /// carry a chain id); `EtcConsensus` refuses it in blocks.
@@ -65,6 +75,24 @@ pub fn etc_tx_registry<T: EvmTypes<Tx = TxEnvelope>>(
             ),
         );
     }
+    if spec_id.enables(WASP.base) {
+        registry.register(
+            2,
+            TxEnvelope::as_eip1559,
+            handler(
+                eip1559::prepare_with_hooks::<T, DefaultTxHandlerHooks>,
+                eip1559::execute_prepared::<T, DefaultTxHandlerHooks>,
+            ),
+        );
+        registry.register(
+            4,
+            TxEnvelope::as_eip7702,
+            handler(
+                eip7702::prepare_with_hooks::<T, DefaultTxHandlerHooks>,
+                eip7702::execute_prepared::<T, DefaultTxHandlerHooks>,
+            ),
+        );
+    }
     registry
 }
 
@@ -85,6 +113,35 @@ mod tests {
         assert!(!shanghai.contains(2));
         assert!(!shanghai.contains(3));
         assert!(!shanghai.contains(4));
+
+        let prague = etc_tx_registry::<BaseEvmTypes>(SpecId::PRAGUE);
+        for ty in [0, 1, 2, 4] {
+            assert!(prague.contains(ty), "type {ty}");
+        }
+        assert!(!prague.contains(3));
+    }
+
+    #[test]
+    fn wasp_table_has_no_basefee_or_blob_opcodes() {
+        let wasp = EtcEvmFactory.execution_config(WASP.base, Version::new(WASP.base));
+        assert_eq!(wasp.base_spec_id(), SpecId::PRAGUE);
+        assert!(!wasp.has_base_opcode_table());
+        let view = wasp.opcode_view();
+        for opcode in [op::BASEFEE, op::BLOBHASH, op::BLOBBASEFEE] {
+            assert_eq!(view.change(opcode), OpcodeChange::Instruction, "{opcode:#x}");
+            assert_eq!(view.static_gas(opcode), 0, "{opcode:#x}");
+        }
+        for opcode in [op::TLOAD, op::TSTORE, op::MCOPY, op::PUSH0, op::DIFFICULTY] {
+            assert_eq!(view.change(opcode), OpcodeChange::Unchanged, "{opcode:#x}");
+        }
+    }
+
+    #[test]
+    fn wasp_keeps_the_precompiles_of_spiral() {
+        let wasp = EtcEvmFactory.precompiles(WASP.base);
+        let spiral = EtcEvmFactory.precompiles(SPIRAL.base);
+        assert_eq!(wasp.as_map().len(), 9);
+        assert!(wasp.as_map().addresses().eq(spiral.as_map().addresses()));
     }
 
     #[test]
