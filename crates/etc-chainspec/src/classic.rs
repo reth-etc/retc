@@ -6,7 +6,6 @@ use crate::{
     EtcChainSpec, EtcForkBlocks, EtcParams,
 };
 use alloy_chains::Chain;
-use alloy_genesis::{ChainConfig, EthashConfig};
 use alloy_primitives::b256;
 use reth_chainspec::MAINNET;
 use std::sync::{Arc, LazyLock};
@@ -29,22 +28,7 @@ pub const CLASSIC_ECIP1010_LENGTH: u64 = 2_000_000;
 pub static CLASSIC: LazyLock<Arc<EtcChainSpec>> = LazyLock::new(|| {
     let mut genesis = MAINNET.genesis().clone();
     let blocks = EtcForkBlocks::classic();
-    genesis.config = ChainConfig {
-        chain_id: CLASSIC_CHAIN_ID,
-        homestead_block: blocks.homestead,
-        dao_fork_block: None,
-        dao_fork_support: false,
-        eip150_block: blocks.gas_reprice,
-        eip155_block: blocks.die_hard,
-        eip158_block: blocks.atlantis,
-        byzantium_block: blocks.atlantis,
-        constantinople_block: blocks.agharta,
-        petersburg_block: blocks.agharta,
-        istanbul_block: blocks.phoenix,
-        berlin_block: blocks.magneto,
-        ethash: Some(EthashConfig {}),
-        ..Default::default()
-    };
+    genesis.config = blocks.chain_config(CLASSIC_CHAIN_ID);
     let params = EtcParams {
         network_id: CLASSIC_NETWORK_ID,
         ecip1017_era_rounds: CLASSIC_ECIP1017_ERA_ROUNDS,
