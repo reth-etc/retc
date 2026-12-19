@@ -69,6 +69,9 @@ pub enum SealCheckPolicy {
         /// Block number from which every seal is verified.
         full_from: u64,
     },
+    /// Verify no seal, block 0 included: for fixtures built without proof of work. Tests only.
+    #[cfg(any(test, feature = "test-utils"))]
+    Off,
 }
 
 impl SealCheckPolicy {
@@ -79,6 +82,8 @@ impl SealCheckPolicy {
             Self::Sampled { interval, full_from } => {
                 number >= full_from || interval == 0 || number.is_multiple_of(interval)
             }
+            #[cfg(any(test, feature = "test-utils"))]
+            Self::Off => false,
         }
     }
 }
@@ -1006,6 +1011,25 @@ mod tests {
         assert!(sampled.should_check(500));
         assert!(!sampled.should_check(501));
         assert!(sampled.should_check(1_001));
+        // The test-only `Off` checks none, where the widest sampling still checks block 0.
+        let widest = SealCheckPolicy::Sampled { interval: u64::MAX, full_from: u64::MAX };
+        assert!(widest.should_check(0));
+        assert!(!SealCheckPolicy::Off.should_check(0));
+        assert!(!SealCheckPolicy::Off.should_check(u64::MAX));
+    }
+
+    #[test]
+    fn an_uncle_numbered_0_without_work_passes_only_with_the_seal_check_off() {
+        let mut uncle = block_1().clone_header();
+        uncle.number = 0;
+        uncle.nonce = B64::from(7u64);
+        let header = Header { number: 2, ..block_1().clone_header() };
+        let body = BlockBody { ommers: vec![uncle], ..Default::default() };
+        let sampled = consensus();
+        let err = sampled.validate_content(&header, &body).unwrap_err();
+        assert_matches!(etc_error(&err), EtcConsensusError::UncleHeader { source, .. }
+            if matches!(etc_error(source), EtcConsensusError::Seal(_)));
+        sampled.with_seal_policy(SealCheckPolicy::Off).validate_content(&header, &body).unwrap();
     }
 
     #[test]
