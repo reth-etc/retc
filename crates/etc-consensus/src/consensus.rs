@@ -91,8 +91,8 @@ impl SealCheckPolicy {
 /// Errors specific to Ethereum Classic consensus, carried inside [`ConsensusError::Other`].
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum EtcConsensusError {
-    /// A proof-of-work header carries an EIP-1559 base fee.
-    #[error("base fee is not allowed on a proof-of-work chain")]
+    /// A header before Wasp carries an EIP-1559 base fee.
+    #[error("base fee is not allowed before Wasp")]
     BaseFeeUnexpected,
     /// A proof-of-work header has zero difficulty.
     #[error("difficulty is zero")]
@@ -340,7 +340,8 @@ impl<C: EthChainSpec<Header = Header> + EtcHardforks> EtcConsensus<C> {
         header: &Header,
         skip_clock: bool,
     ) -> Result<(), ConsensusError> {
-        validate_header_without_seal_inner(header, skip_clock)?;
+        let wasp = self.chain_spec.is_wasp_active_at_block(header.number);
+        validate_header_without_seal_inner(header, wasp, skip_clock)?;
         self.check_seal(header)
     }
 
@@ -400,18 +401,23 @@ pub fn header_range_error(
     failing.validate_header_range(&range).expect_err("the validator fails the one check")
 }
 
-/// The header rules that need no seal, for a block header: fields, extra data, gas, timestamp and
-/// a non-zero difficulty. Cheap enough to hold a header to before its parent is known, so a peer
-/// cannot make the node keep headers that break them.
-pub fn validate_header_without_seal(header: &Header) -> Result<(), ConsensusError> {
-    validate_header_without_seal_inner(header, false)
+/// The header rules that need no seal, for a block header of `chain_spec`: fields, extra data,
+/// gas, timestamp and a non-zero difficulty. Cheap enough to hold a header to before its parent
+/// is known, so a peer cannot make the node keep headers that break them.
+pub fn validate_header_without_seal(
+    header: &Header,
+    chain_spec: &impl EtcHardforks,
+) -> Result<(), ConsensusError> {
+    let wasp = chain_spec.is_wasp_active_at_block(header.number);
+    validate_header_without_seal_inner(header, wasp, false)
 }
 
 fn validate_header_without_seal_inner(
     header: &Header,
+    wasp: bool,
     skip_clock: bool,
 ) -> Result<(), ConsensusError> {
-    validate_pow_header_fields(header)?;
+    validate_pow_header_fields(header, wasp)?;
     validate_header_extra_data(header, MAXIMUM_EXTRA_DATA_SIZE)?;
     validate_header_gas(header)?;
 
@@ -433,10 +439,16 @@ fn validate_header_without_seal_inner(
     Ok(())
 }
 
-/// Rejects every header field introduced after the merge.
-fn validate_pow_header_fields(header: &Header) -> Result<(), ConsensusError> {
-    if header.base_fee_per_gas.is_some() {
-        return Err(EtcConsensusError::BaseFeeUnexpected.into());
+/// Rejects every header field introduced after London, and the base fee before Wasp. From Wasp
+/// the base fee is zero in every header, the first included (ECIP-1131).
+fn validate_pow_header_fields(header: &Header, wasp: bool) -> Result<(), ConsensusError> {
+    match (wasp, header.base_fee_per_gas) {
+        (false, Some(_)) => return Err(EtcConsensusError::BaseFeeUnexpected.into()),
+        (true, None) => return Err(ConsensusError::BaseFeeMissing),
+        (true, Some(got)) if got != 0 => {
+            return Err(ConsensusError::BaseFeeDiff(GotExpected { got, expected: 0 }))
+        }
+        _ => {}
     }
     if header.withdrawals_root.is_some() {
         return Err(ConsensusError::WithdrawalsRootUnexpected);
@@ -498,7 +510,8 @@ where
             }
             .into());
         }
-        validate_header_without_seal_inner(header.header(), skip_clock)
+        let wasp = self.chain_spec.is_wasp_active_at_block(header.number());
+        validate_header_without_seal_inner(header.header(), wasp, skip_clock)
     }
 }
 
@@ -518,7 +531,8 @@ where
     ) -> Result<(), ConsensusError> {
         validate_against_parent_hash_number(header.header(), parent)?;
         validate_against_parent_timestamp(header.header(), parent.header())?;
-        // London is never active: the legacy `parent / 1024` bound, 5000 minimum.
+        // The `parent / 1024` bound and 5000 minimum; London (Wasp) has an elasticity of 1, so the
+        // limit is not doubled at its block (ECIP-1131).
         validate_against_parent_gas_limit(header, parent, &*self.chain_spec)?;
 
         let expected = self.next_difficulty(parent.header(), header.timestamp());
@@ -1086,11 +1100,11 @@ mod tests {
     #[test]
     fn the_seal_free_rules_are_the_ones_validate_header_applies() {
         let sealed = block_1();
-        validate_header_without_seal(sealed.header()).unwrap();
+        validate_header_without_seal(sealed.header(), &*CLASSIC).unwrap();
 
         let mut header = sealed.clone_header();
         header.extra_data = Bytes::from(vec![0; MAXIMUM_EXTRA_DATA_SIZE + 1]);
-        let err = validate_header_without_seal(&header).unwrap_err();
+        let err = validate_header_without_seal(&header, &*CLASSIC).unwrap_err();
         assert_matches!(err, ConsensusError::ExtraDataExceedsMax { len: 33 });
         // The same verdict from `validate_header`, which adds the seal and the required blocks.
         let sealed = SealedHeader::seal_slow(header.clone());
@@ -1100,7 +1114,7 @@ mod tests {
         header.extra_data = Bytes::new();
         header.gas_used = header.gas_limit + 1;
         assert_matches!(
-            validate_header_without_seal(&header),
+            validate_header_without_seal(&header, &*CLASSIC),
             Err(ConsensusError::HeaderGasUsedExceedsGasLimit { .. })
         );
     }
@@ -2356,5 +2370,195 @@ mod tests {
         bare.params.required_block_hashes = Default::default();
         bare.params.checkpoint = None;
         assert!(EtcConsensus::new(Arc::new(bare)).required_blocks().is_empty());
+    }
+
+    /// The Wasp rules of ECIP-1131 (test cases 1, 4, 5, 7, 11, 12 and 13).
+    mod wasp {
+        use super::*;
+        use etc_chainspec::{EtcForkBlocks, MORDOR};
+
+        /// Wasp's first block on a Mordor-like chain.
+        const WASP: u64 = 2;
+
+        fn consensus() -> EtcConsensus<EtcChainSpec> {
+            let blocks = EtcForkBlocks { wasp: Some(WASP), ..EtcForkBlocks::mordor() };
+            let spec = EtcChainSpec::new(
+                MORDOR.inner.chain,
+                MORDOR.inner.genesis.clone(),
+                blocks,
+                MORDOR.params.clone(),
+            );
+            EtcConsensus::with_required(Arc::new(spec), RequiredBlocks::none())
+                .with_seal_policy(SealCheckPolicy::Off)
+        }
+
+        /// A block at `number` with `gas_limit` and `base_fee`, and its parent.
+        fn pair(
+            consensus: &EtcConsensus<EtcChainSpec>,
+            number: u64,
+            gas_limit: u64,
+            base_fee: Option<u64>,
+        ) -> (SealedHeader, SealedHeader) {
+            let parent = SealedHeader::seal_slow(Header {
+                number: number - 1,
+                timestamp: 1_000,
+                gas_limit: 8_000_000,
+                difficulty: U256::from(131_072),
+                base_fee_per_gas: consensus
+                    .chain_spec
+                    .is_wasp_active_at_block(number - 1)
+                    .then_some(0),
+                ..Default::default()
+            });
+            let header = SealedHeader::seal_slow(Header {
+                parent_hash: parent.hash(),
+                number,
+                timestamp: 1_013,
+                gas_limit,
+                difficulty: consensus.next_difficulty(parent.header(), 1_013),
+                base_fee_per_gas: base_fee,
+                ..Default::default()
+            });
+            (header, parent)
+        }
+
+        fn validate(
+            consensus: &EtcConsensus<EtcChainSpec>,
+            (header, parent): &(SealedHeader, SealedHeader),
+        ) -> Result<(), ConsensusError> {
+            consensus.validate_header(header)?;
+            consensus.validate_header_against_parent(header, parent)
+        }
+
+        #[test]
+        fn the_first_block_carries_a_zero_base_fee_and_its_parent_none() {
+            let consensus = consensus();
+            validate(&consensus, &pair(&consensus, WASP, 8_000_000, Some(0))).unwrap();
+            validate(&consensus, &pair(&consensus, WASP + 1, 8_000_000, Some(0))).unwrap();
+        }
+
+        #[test]
+        fn another_base_fee_or_none_is_invalid_from_the_fork() {
+            let consensus = consensus();
+            for number in [WASP, WASP + 1] {
+                assert_matches!(
+                    validate(&consensus, &pair(&consensus, number, 8_000_000, Some(1))),
+                    Err(ConsensusError::BaseFeeDiff(GotExpected { got: 1, expected: 0 }))
+                );
+                assert_matches!(
+                    validate(&consensus, &pair(&consensus, number, 8_000_000, None)),
+                    Err(ConsensusError::BaseFeeMissing)
+                );
+            }
+        }
+
+        #[test]
+        fn a_base_fee_before_the_fork_is_invalid() {
+            let consensus = consensus();
+            let err =
+                validate(&consensus, &pair(&consensus, WASP - 1, 8_000_000, Some(0))).unwrap_err();
+            assert_matches!(etc_error(&err), EtcConsensusError::BaseFeeUnexpected);
+            validate(&consensus, &pair(&consensus, WASP - 1, 8_000_000, None)).unwrap();
+        }
+
+        #[test]
+        fn the_gas_limit_is_not_doubled_at_the_fork() {
+            // The parent has 8,000,000: the bound is 7,812 either way.
+            let consensus = consensus();
+            for gas_limit in [7_992_189, 8_000_000, 8_007_811] {
+                validate(&consensus, &pair(&consensus, WASP, gas_limit, Some(0))).unwrap();
+            }
+            for gas_limit in [7_992_188, 8_007_812, 16_000_000] {
+                let result = validate(&consensus, &pair(&consensus, WASP, gas_limit, Some(0)));
+                assert_matches!(
+                    result,
+                    Err(ConsensusError::GasLimitInvalidIncrease { .. } |
+                        ConsensusError::GasLimitInvalidDecrease { .. }),
+                    "gas limit {gas_limit}"
+                );
+            }
+        }
+
+        #[test]
+        fn later_header_fields_are_invalid_at_the_fork() {
+            // 17, 18, 20 and 21 items: the fields after the base fee.
+            let consensus = consensus();
+            let (header, parent) = pair(&consensus, WASP, 8_000_000, Some(0));
+            let header = header.into_header();
+            let shapes = [
+                Header { withdrawals_root: Some(EMPTY_ROOT_HASH), ..header.clone() },
+                Header {
+                    withdrawals_root: Some(EMPTY_ROOT_HASH),
+                    blob_gas_used: Some(0),
+                    excess_blob_gas: Some(0),
+                    ..header.clone()
+                },
+                Header {
+                    withdrawals_root: Some(EMPTY_ROOT_HASH),
+                    blob_gas_used: Some(0),
+                    excess_blob_gas: Some(0),
+                    parent_beacon_block_root: Some(B256::ZERO),
+                    ..header.clone()
+                },
+                Header {
+                    withdrawals_root: Some(EMPTY_ROOT_HASH),
+                    blob_gas_used: Some(0),
+                    excess_blob_gas: Some(0),
+                    parent_beacon_block_root: Some(B256::ZERO),
+                    requests_hash: Some(B256::ZERO),
+                    ..header
+                },
+            ];
+            for shape in shapes {
+                let sealed = SealedHeader::seal_slow(shape);
+                assert_matches!(
+                    validate(&consensus, &(sealed, parent.clone())),
+                    Err(ConsensusError::WithdrawalsRootUnexpected)
+                );
+            }
+        }
+
+        #[test]
+        fn withdrawals_in_the_body_are_invalid() {
+            let consensus = consensus();
+            let (header, _) = pair(&consensus, WASP, 8_000_000, Some(0));
+            let body = BlockBody {
+                transactions: Vec::new(),
+                ommers: Vec::new(),
+                withdrawals: Some(Default::default()),
+            };
+            let header = Header {
+                ommers_hash: calculate_ommers_root::<Header>(&[]),
+                transactions_root: EMPTY_ROOT_HASH,
+                ..header.into_header()
+            };
+            let block = SealedBlock::seal_slow(Block { header, body });
+            assert_matches!(
+                consensus.validate_block_pre_execution(&block),
+                Err(ConsensusError::BodyWithdrawalsUnexpected)
+            );
+        }
+
+        #[test]
+        fn an_uncle_follows_the_rules_of_its_own_number() {
+            let consensus = consensus();
+            let (block, _) = pair(&consensus, WASP + 1, 8_000_000, Some(0));
+            let uncle = |number, base_fee| Header {
+                number,
+                gas_limit: 8_000_000,
+                difficulty: U256::from(131_072),
+                base_fee_per_gas: base_fee,
+                ..Default::default()
+            };
+            let body = |uncle: Header| BlockBody { ommers: vec![uncle], ..Default::default() };
+            // Before the fork without a base fee, from it with a zero one.
+            consensus.validate_content(&block, &body(uncle(WASP - 1, None))).unwrap();
+            consensus.validate_content(&block, &body(uncle(WASP, Some(0)))).unwrap();
+            for (number, base_fee) in [(WASP - 1, Some(0)), (WASP, None), (WASP, Some(1))] {
+                let err =
+                    consensus.validate_content(&block, &body(uncle(number, base_fee))).unwrap_err();
+                assert_matches!(etc_error(&err), EtcConsensusError::UncleHeader { .. });
+            }
+        }
     }
 }
