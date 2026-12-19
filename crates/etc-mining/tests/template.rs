@@ -3,7 +3,8 @@
 
 use alloy_chains::Chain;
 use alloy_consensus::{
-    proofs::calculate_ommers_root, Header, SignableTransaction, TxLegacy, EMPTY_OMMER_ROOT_HASH,
+    proofs::calculate_ommers_root, Header, SignableTransaction, TxEip1559, TxLegacy,
+    EMPTY_OMMER_ROOT_HASH,
 };
 use alloy_genesis::{Genesis, GenesisAccount};
 use alloy_network::TxSignerSync;
@@ -57,6 +58,11 @@ type Provider = BlockchainProvider<MockNodeTypesWithDB>;
 /// The private chain of the node's proof-of-work e2e tests (every fork at genesis, the minimum
 /// difficulty), with the first two test signers funded.
 fn chain_spec() -> Arc<EtcChainSpec> {
+    chain_spec_with_wasp(None)
+}
+
+/// [`chain_spec`] with Wasp at `wasp`.
+fn chain_spec_with_wasp(wasp: Option<u64>) -> Arc<EtcChainSpec> {
     let funded = GenesisAccount::default().with_balance(U256::from(10u128.pow(21)));
     let mut genesis = Genesis::default()
         .with_difficulty(U256::from(131_072))
@@ -80,7 +86,7 @@ fn chain_spec() -> Arc<EtcChainSpec> {
         magneto: Some(0),
         mystique: Some(0),
         spiral: Some(0),
-        wasp: None,
+        wasp,
     };
     let params = EtcParams {
         network_id: CHAIN_ID + 1,
@@ -101,7 +107,11 @@ struct Setup {
 impl Setup {
     /// A database at genesis and an empty pool.
     fn new() -> Self {
-        let spec = chain_spec();
+        Self::with_spec(chain_spec())
+    }
+
+    /// Like [`Self::new`], on `spec`.
+    fn with_spec(spec: Arc<EtcChainSpec>) -> Self {
         // The database only needs the genesis block and state; the inner spec gives the same.
         let factory = create_test_provider_factory_with_chain_spec(Arc::new(spec.inner.clone()));
         reth_db_common::init::init_genesis(&factory).unwrap();
@@ -292,6 +302,85 @@ async fn a_block_with_transactions_and_two_uncles_passes_etc_consensus_and_match
     let before = state.basic_account(&MINER).unwrap().unwrap().balance;
     let fees = U256::from(GWEI * 21_000 * 2);
     assert_eq!(balance(MINER), Some(before + rewards.miner + fees));
+}
+
+fn dynamic_fee_tx(
+    signer: u32,
+    nonce: u64,
+    max_fee_per_gas: u128,
+    max_priority_fee_per_gas: u128,
+) -> Recovered<TransactionSigned> {
+    let signer = test_signer(signer);
+    let mut tx = TxEip1559 {
+        chain_id: CHAIN_ID,
+        nonce,
+        gas_limit: 21_000,
+        max_fee_per_gas,
+        max_priority_fee_per_gas,
+        to: TxKind::Call(RECIPIENT),
+        value: U256::from(1),
+        ..Default::default()
+    };
+    let signature = signer.sign_transaction_sync(&mut tx).unwrap();
+    Recovered::new_unchecked(
+        TransactionSigned::Eip1559(tx.into_signed(signature)),
+        signer.address(),
+    )
+}
+
+/// ECIP-1131 test cases 6, 7, 8 and 10 through the template build: a type-2 transaction waits
+/// for Wasp, whose first block has a zero base fee and the parent's gas limit, and every fee goes
+/// to the miner.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wasp_block_pays_the_miner_every_fee_and_burns_nothing() {
+    let setup = Setup::with_spec(chain_spec_with_wasp(Some(2)));
+    let genesis = setup.genesis.clone();
+    let t0 = genesis.timestamp;
+    // 10 gwei fee cap, 2 gwei priority fee; and a legacy transaction at 1 gwei.
+    setup.add(TransactionOrigin::External, dynamic_fee_tx(0, 0, 10 * GWEI, 2 * GWEI)).await;
+    setup.add(TransactionOrigin::External, legacy_tx(1, 0, GWEI)).await;
+
+    // Block 1 is before Wasp: the type-2 transaction is left out.
+    let b1 = setup.build(&genesis, t0 + 13, MINER, b"b1", &[], true);
+    assert_eq!(b1.block.base_fee_per_gas, None);
+    assert_eq!(senders(&b1), vec![(test_signer(1).address(), 0)]);
+    let state = setup.factory.latest().unwrap();
+    let (output, root) = execute(&setup.evm_config, &*state, &b1.block);
+    assert_eq!(root, b1.block.state_root);
+    validate(&setup.consensus, &genesis, &b1.block, &output);
+    drop(state);
+    persist(&setup.factory, &b1.block, output);
+
+    // The pool still holds the type-2 transaction.
+    let b1_header = b1.block.clone_sealed_header();
+    setup.add(TransactionOrigin::External, legacy_tx(1, 1, GWEI)).await;
+    let b2 = setup.build(&b1_header, b1_header.timestamp + 13, MINER, b"b2", &[], true);
+    assert_eq!(b2.block.base_fee_per_gas, Some(0));
+    // One ordinary step of the vote, not a doubling.
+    let step = b1_header.gas_limit / 1024 - 1;
+    assert_eq!(b2.block.gas_limit, b1_header.gas_limit + step);
+    assert_eq!(b2.block.body().transactions.len(), 2);
+    let state = setup.factory.latest().unwrap();
+    let (output, root) = execute(&setup.evm_config, &*state, &b2.block);
+    assert_eq!(root, b2.block.state_root);
+    validate(&setup.consensus, &b1_header, &b2.block, &output);
+
+    let before = |addr: Address| state.basic_account(&addr).unwrap().unwrap_or_default().balance;
+    let after = |addr: Address| {
+        output.state.account(&addr).and_then(|a| a.info.as_ref()).map(|i| i.balance).unwrap()
+    };
+    let fees = U256::from(2 * GWEI * 21_000 + GWEI * 21_000);
+    let reward = block_rewards(2, 0, []).miner;
+    assert_eq!(after(MINER), before(MINER) + reward + fees);
+    // The sender pays the priority fee, not the fee cap, and the value.
+    let sender = test_signer(0).address();
+    assert_eq!(after(sender), before(sender) - U256::from(2 * GWEI * 21_000 + 1));
+    let legacy = test_signer(1).address();
+    assert_eq!(after(legacy), before(legacy) - U256::from(GWEI * 21_000 + 2));
+    // Nothing else is credited: the recipient gets the two values only.
+    assert_eq!(after(RECIPIENT), before(RECIPIENT) + U256::from(1 + 2));
+    let changed: Vec<Address> = output.state.state.keys().copied().collect();
+    assert_eq!(changed.len(), 4, "{changed:?}");
 }
 
 #[test]
