@@ -93,8 +93,8 @@ impl Fork {
         Self::ALL.into_iter().find(|fork| fork.name() == name)
     }
 
-    /// The key of the fork's activation block in the `config` of a Retc genesis file. Frontier is
-    /// active from genesis and has none.
+    /// The key of the fork's activation block in the `config` [`EtcChainSpec::from_genesis`]
+    /// reads. Frontier is active from genesis and has none.
     const fn genesis_key(self) -> Option<&'static str> {
         match self {
             Self::Frontier => None,
@@ -181,7 +181,7 @@ impl Network {
     }
 
     /// Retc's chain spec for the network: chain id 61 and each fork at the block `activation`
-    /// gives, read through [`EtcChainSpec::from_genesis`] like any private chain of Retc.
+    /// gives, read by [`EtcChainSpec::from_genesis`] (not by the Ethereum Classic genesis format).
     pub fn chain_spec(self) -> Arc<EtcChainSpec> {
         static SPECS: LazyLock<Mutex<HashMap<Network, Arc<EtcChainSpec>>>> =
             LazyLock::new(Default::default);

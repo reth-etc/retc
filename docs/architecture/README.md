@@ -198,6 +198,6 @@ What Retc does not do, or does only in part. Each item states its scope; the lin
 |---|---|
 | [sync.md](sync.md) | The PoW driver (why it exists, network block import, fork choice, finality, the TD store, peers) and catch-up to a far head: anchored chunk sync, the backfill's write, unwind and crash recovery, required blocks, invariants and accepted risks. |
 | [cheap-chain.md](cheap-chain.md) | The cheap-chain attack on initial sync: why anchored chunk sync is exposed, what Retc does about it, and what stays open. |
-| [`UPSTREAM_SHIMS.md`](../UPSTREAM_SHIMS.md) | The shims Retc carries for lack of an extension point in Reth (one against `alloy-rs/evm2`), and the generic upstream change that would let Retc delete each. |
+| [`UPSTREAM_SHIMS.md`](../UPSTREAM_SHIMS.md) | The shims Retc carries for lack of an extension point in Reth (two against `alloy-rs/evm2`, one against `alloy-rs/alloy`), and the generic upstream change that would let Retc delete each. |
 
 Everything else (fork schedule, Etchash, difficulty, uncles, execution, rewards, the pool, the task model) is documented where it lives, in the module docs of the crates.

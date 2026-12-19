@@ -1,12 +1,14 @@
 //! Ethereum Classic chain specifications for Reth: [`EtcHardfork`] and [`EtcForkBlocks`] (the fork
 //! schedule, with Ethereum aliases so the fork id matches the network's), [`EtcChainSpec`] with
-//! the [`EtcHardforks`] trait, the [`CLASSIC`] and [`MORDOR`] specs, the release checkpoint and
-//! [`EtcChainSpecParser`] for `--chain`. The difficulty formula is in [`difficulty`].
+//! the [`EtcHardforks`] trait, the [`CLASSIC`] and [`MORDOR`] specs, the release checkpoint,
+//! the Ethereum Classic genesis format and [`EtcChainSpecParser`] for `--chain`. The difficulty
+//! formula is in [`difficulty`].
 
 mod bootnodes;
 mod checkpoint;
 mod classic;
 pub mod difficulty;
+mod genesis_format;
 mod hardfork;
 mod mordor;
 mod parser;
@@ -31,7 +33,7 @@ pub use parser::{chain_value_parser, ethereum_network, EtcChainSpecParser, SUPPO
 pub use spec::{EtcChainSpec, EtcGenesisConfig, EtcParams};
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use alloy_consensus::constants::MAINNET_GENESIS_HASH;
     use alloy_primitives::{b256, U256};
@@ -41,7 +43,7 @@ mod tests {
     };
 
     /// EIP-2124 fork id vectors of Classic mainnet.
-    const CLASSIC_FORK_IDS: &[(u64, [u8; 4], u64)] = &[
+    pub(crate) const CLASSIC_FORK_IDS: &[(u64, [u8; 4], u64)] = &[
         (0, [0xfc, 0x64, 0xec, 0x04], 1_150_000),
         (1_149_999, [0xfc, 0x64, 0xec, 0x04], 1_150_000),
         (1_150_000, [0x97, 0xc2, 0xc3, 0x4c], 2_500_000),
@@ -70,7 +72,7 @@ mod tests {
         (19_250_001, [0xbe, 0x46, 0xd5, 0x7c], 0),
     ];
 
-    const MORDOR_FORK_IDS: &[(u64, [u8; 4], u64)] = &[
+    pub(crate) const MORDOR_FORK_IDS: &[(u64, [u8; 4], u64)] = &[
         (0, [0x17, 0x57, 0x82, 0xaa], 301_243),
         (301_242, [0x17, 0x57, 0x82, 0xaa], 301_243),
         (301_243, [0x60, 0x4f, 0x6e, 0xe1], 999_983),
@@ -87,7 +89,7 @@ mod tests {
         (9_957_001, [0x3a, 0x6b, 0x00, 0xd7], 0),
     ];
 
-    fn check_fork_ids(spec: &EtcChainSpec, vectors: &[(u64, [u8; 4], u64)]) {
+    pub(crate) fn check_fork_ids(spec: &EtcChainSpec, vectors: &[(u64, [u8; 4], u64)]) {
         for &(number, hash, next) in vectors {
             let head = Head { number, ..Default::default() };
             assert_eq!(

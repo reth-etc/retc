@@ -62,7 +62,8 @@ const FUNDED: u32 = 4;
 
 static CHAIN: LazyLock<Arc<EtcChainSpec>> = LazyLock::new(chain);
 
-/// Every ETC fork at genesis, read from a genesis file as `--chain` reads one.
+/// Every ETC fork at genesis, read by `EtcChainSpec::from_genesis`: `--chain` would read these
+/// keys in the Ethereum Classic genesis format, which ignores `minimumDifficulty`.
 fn chain() -> Arc<EtcChainSpec> {
     let alloc: Map<String, Value> = (0..FUNDED)
         .map(|i| {

@@ -546,7 +546,8 @@ macro_rules! dev_replacement {
     () => {
         "for a private proof-of-work network use `--chain <genesis.json> --mine \
          --miner.etherbase <ADDRESS> --miner.threads <N>`, with a low `minimumDifficulty` in the \
-         genesis `config` for fast blocks"
+         genesis `config` for fast blocks (in a genesis without the ETC fork keys of the Ethereum \
+         Classic genesis format, which ignores it)"
     };
 }
 
