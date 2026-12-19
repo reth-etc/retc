@@ -242,6 +242,23 @@ mod tests {
     }
 
     #[test]
+    fn gotham_before_die_hard_does_not_freeze_the_bomb() {
+        // Gotham at 100,000 before Die Hard at 300,000: no pause, the bomb grows as in Homestead.
+        let s = r#"{ "config": { "chainId": 1337, "homesteadBlock": 0, "eip150Block": 0,
+            "dieHardBlock": 300000, "gothamBlock": 100000, "atlantisBlock": 900000,
+            "ethash": {} }, "alloc": {} }"#;
+        let spec = EtcChainSpec::from_genesis(serde_json::from_str(s).unwrap()).unwrap();
+        assert_eq!((spec.ecip1010_pause_block(), spec.ecip1010_length()), (Some(300_000), Some(0)));
+        let params = crate::difficulty::DifficultyParams::from_chain_spec(&spec);
+        let floor = alloy_primitives::U256::from(131_072u64);
+        let parent =
+            alloy_consensus::Header { number: 500_000, difficulty: floor, ..Default::default() };
+        // 13 seconds leave the Homestead step at zero: above the floor is the bomb of period 5.
+        let difficulty = crate::difficulty::calculate_difficulty(&params, &parent, 13);
+        assert_eq!(difficulty, floor + alloy_primitives::U256::from(8u8));
+    }
+
+    #[test]
     fn unknown_chain_gets_no_bootnodes() {
         let s =
             r#"{ "config": { "chainId": 1337, "byzantiumBlock": 0, "ethash": {} }, "alloc": {} }"#;

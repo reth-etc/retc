@@ -151,13 +151,8 @@ impl EtcChainSpec {
             mystique: etc.mystique_block,
             spiral: etc.spiral_block,
         };
-        // A network that removes the bomb at or before Die Hard, like Mordor, never pauses it.
-        let ecip1010_pause_block = etc
-            .ecip1010_pause_block
-            .or_else(|| die_hard.filter(|&pause| defuse.is_none_or(|defuse| pause < defuse)));
-        let ecip1010_length = etc.ecip1010_length.or_else(|| {
-            ecip1010_pause_block.zip(gotham).and_then(|(pause, gotham)| gotham.checked_sub(pause))
-        });
+        let (ecip1010_pause_block, length) = blocks.ecip1010_pause(etc.ecip1010_pause_block);
+        let ecip1010_length = etc.ecip1010_length.or(length);
         let ecip1017_era_rounds = etc.ecip1017_era_rounds.unwrap_or(5_000_000);
         eyre::ensure!(ecip1017_era_rounds > 0, "ecip1017EraRounds must be greater than zero");
         let minimum_difficulty = etc.minimum_difficulty.unwrap_or(DEFAULT_MINIMUM_DIFFICULTY);
