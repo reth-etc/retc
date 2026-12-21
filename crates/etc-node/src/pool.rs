@@ -188,19 +188,16 @@ mod tests {
     use etc_chainspec::{EtcChainSpec, EtcForkBlocks, EtcParams};
     use etc_evm::EtcEvmConfig;
     use reth_e2e_test_utils::{transaction::TransactionTestContext, wallet::test_signer};
-    use reth_ethereum_primitives::PooledTransactionVariant;
-    use reth_primitives_traits::{Block as _, SignedTransaction};
+    use reth_ethereum_primitives::{Block, EthPrimitives, PooledTransactionVariant};
+    use reth_primitives_traits::{Block as _, RecoveredBlock, SignedTransaction};
     use reth_provider::test_utils::{ExtendedAccount, MockEthProvider};
-    use reth_ethereum_primitives::{Block, EthPrimitives};
-    use reth_primitives_traits::RecoveredBlock;
     use reth_transaction_pool::{
         blobstore::InMemoryBlobStore,
         error::{InvalidPoolTransactionError, PoolError, PoolErrorKind},
         noop::MockTransactionValidator,
-        CoinbaseTipOrdering,
         test_utils::{MockOrdering, MockTransaction},
-        LocalTransactionConfig, Pool, PoolTransaction, TransactionOrigin, TransactionPool,
-        TransactionValidationOutcome,
+        CoinbaseTipOrdering, LocalTransactionConfig, Pool, PoolTransaction, TransactionOrigin,
+        TransactionPool, TransactionValidationOutcome,
     };
     use std::sync::Arc;
 

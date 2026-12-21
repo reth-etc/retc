@@ -4,5 +4,5 @@
 //! deleted whole.
 
 pub mod peers_config;
-pub mod status_td;
 pub mod side_blocks;
+pub mod status_td;

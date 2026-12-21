@@ -1,14 +1,15 @@
 //! The live import path (announced blocks, their fetches, the engine insert, postponed and
 //! deferred blocks); design in `docs/architecture/sync.md`, "The driver".
 
-use super::catch_up::unpredictable_index;
-use super::origin::Origin;
-use super::peers::{FetchKind, Fetched};
 use super::{
-    blocking, engine_holds, is_better_head, ChainProvider, Driver, SyncProvider, FETCH_TIMEOUT,
+    blocking,
+    catch_up::unpredictable_index,
+    engine_holds, is_better_head,
+    origin::Origin,
+    peers::{FetchKind, Fetched},
+    ChainProvider, Driver, SyncProvider, FETCH_TIMEOUT,
 };
-use crate::link::unix_now;
-use crate::local::LocalOutcome;
+use crate::{link::unix_now, local::LocalOutcome};
 use alloy_consensus::{BlockHeader, Header};
 use alloy_eips::merge::ALLOWED_FUTURE_BLOCK_TIME_SECONDS;
 use alloy_primitives::{
@@ -149,8 +150,8 @@ where
         let (store, held) = (td.clone(), held.clone());
         let lookup = move || -> ProviderResult<_> {
             for (index, parent) in parents.into_iter().enumerate() {
-                if held(parent)?
-                    && let Some(parent_td) = store.header_td_or_store_computed(parent)?
+                if held(parent)? &&
+                    let Some(parent_td) = store.header_td_or_store_computed(parent)?
                 {
                     return Ok(Some((index, parent_td)));
                 }
@@ -502,7 +503,8 @@ impl LiveState {
     /// because it cannot be judged yet and the engine's verdict would be final: its uncles'
     /// ancestors are not found, or the engine answered with a transient error. Nothing is cached
     /// as invalid, nobody is penalised. Bounded by [`MAX_POSTPONED`], [`MAX_POSTPONED_PER_PEER`]
-    /// and [`MAX_POSTPONE_RETRIES`]; a block beyond them is dropped and its peers announce it again.
+    /// and [`MAX_POSTPONE_RETRIES`]; a block beyond them is dropped and its peers announce it
+    /// again.
     fn postpone(
         &mut self,
         peer: Origin,
@@ -617,8 +619,8 @@ where
                 for BlockHashNumber { hash, number } in
                     hashes.0.into_iter().take(MAX_ANNOUNCED_HASHES)
                 {
-                    if number < head.saturating_sub(MAX_UNCLE_DEPTH)
-                        || number > head.saturating_add(MAX_ANCESTORS + 1)
+                    if number < head.saturating_sub(MAX_UNCLE_DEPTH) ||
+                        number > head.saturating_add(MAX_ANCESTORS + 1)
                     {
                         continue;
                     }
@@ -725,7 +727,9 @@ where
                 }
             }
             Ok((_, None)) => {} // still not indexed
-            Err(err) => error!(target: "etc::driver", %err, "failed to read the local head's total difficulty"),
+            Err(err) => {
+                error!(target: "etc::driver", %err, "failed to read the local head's total difficulty")
+            }
         }
     }
 
@@ -786,8 +790,8 @@ where
         else {
             return Ok(());
         };
-        if let Some(parent_td) = parent_td?
-            && self.has_block(parent)?
+        if let Some(parent_td) = parent_td? &&
+            self.has_block(parent)?
         {
             let parent_header = self.provider.sealed_header_by_hash(parent)?;
             let origin = Origin::Peer(peer);
@@ -830,9 +834,9 @@ where
         Ok(())
     }
 
-    /// Holds `block`, dated beyond the allowed skew, until its time ([`Self::retry_future`]); dropped
-    /// when over [`MAX_QUEUED_FUTURE_BLOCK_TIME_SECONDS`] ahead. A block the edge did not seal-check
-    /// (`announced` is `None`) is checked here. `relay` as for [`Self::import`].
+    /// Holds `block`, dated beyond the allowed skew, until its time ([`Self::retry_future`]);
+    /// dropped when over [`MAX_QUEUED_FUTURE_BLOCK_TIME_SECONDS`] ahead. A block the edge did
+    /// not seal-check (`announced` is `None`) is checked here. `relay` as for [`Self::import`].
     async fn queue_future(
         &mut self,
         peer: Origin,
@@ -878,8 +882,8 @@ where
         due.sort_unstable();
         for (_, hash) in due {
             let Some(held) = self.live.future.peek(&hash) else { continue };
-            if self.live.is_future(&held.block)
-                || self.live.future.peek(&held.block.parent_hash()).is_some()
+            if self.live.is_future(&held.block) ||
+                self.live.future.peek(&held.block.parent_hash()).is_some()
             {
                 continue;
             }
@@ -1228,8 +1232,8 @@ where
         block: &SealedBlock<Block>,
         parent: Option<&SealedHeader>,
     ) -> ProviderResult<Result<(), RejectReason>> {
-        if let Some(parent) = parent
-            && let Err(err) =
+        if let Some(parent) = parent &&
+            let Err(err) =
                 self.consensus.validate_header_against_parent(block.sealed_header(), parent)
         {
             return Ok(Err(RejectReason::Header(err)));
@@ -1248,14 +1252,9 @@ where
     /// The required blocks for a block about to reach the engine: another hash than the required
     /// one at a required number is a verdict on the block. Arithmetic, no database access. A block
     /// that follows a required one needs nothing: a chain that holds the wrong one never got in.
-    pub(super) fn check_required(
-        &self,
-        block: &SealedBlock<Block>,
-    ) -> Result<(), RejectReason> {
+    pub(super) fn check_required(&self, block: &SealedBlock<Block>) -> Result<(), RejectReason> {
         match self.required().excludes(block.number(), block.hash()) {
-            Some(required) => {
-                Err(RejectReason::RequiredBlock { number: block.number(), required })
-            }
+            Some(required) => Err(RejectReason::RequiredBlock { number: block.number(), required }),
             None => Ok(()),
         }
     }
@@ -1308,10 +1307,7 @@ where
     /// The first ancestor the uncle rules of `block` need that cannot be found yet
     /// ([`etc_consensus::EtcConsensus::missing_uncle_ancestor`]), looked up on the blocking pool,
     /// or `None` when they can run. A block without uncles costs nothing.
-    pub(super) async fn missing_uncle_ancestor(
-        &self,
-        block: &SealedBlock<Block>,
-    ) -> Option<B256> {
+    pub(super) async fn missing_uncle_ancestor(&self, block: &SealedBlock<Block>) -> Option<B256> {
         if block.body().ommers.is_empty() {
             return None;
         }
@@ -1485,9 +1481,9 @@ where
     /// Whether the driver has anything to do for the block with `hash`: it is neither known
     /// invalid, nor being fetched, nor held by the engine ([`Driver::has_block`]).
     pub(super) fn is_wanted(&self, hash: B256) -> ProviderResult<bool> {
-        if self.live.invalid.contains(&hash)
-            || self.fetch_state.is_fetching(&hash)
-            || self.live.future.peek(&hash).is_some()
+        if self.live.invalid.contains(&hash) ||
+            self.fetch_state.is_fetching(&hash) ||
+            self.live.future.peek(&hash).is_some()
         {
             return Ok(false);
         }

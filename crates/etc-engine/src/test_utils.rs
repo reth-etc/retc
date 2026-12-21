@@ -38,11 +38,7 @@ pub fn test_store() -> (TestFactory, TestStore) {
 /// A chain of `difficulties.len()` headers above `parent`, numbered from `parent`'s successor
 /// (from 0 without a parent). `salt` distinguishes competing chains. The headers are those of
 /// empty blocks, so a default body is valid for them.
-pub fn chain(
-    parent: Option<&SealedHeader>,
-    difficulties: &[u64],
-    salt: u64,
-) -> Vec<SealedHeader> {
+pub fn chain(parent: Option<&SealedHeader>, difficulties: &[u64], salt: u64) -> Vec<SealedHeader> {
     let mut headers = Vec::with_capacity(difficulties.len());
     for &difficulty in difficulties {
         let previous = headers.last().or(parent);

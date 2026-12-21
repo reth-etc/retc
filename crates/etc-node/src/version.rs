@@ -9,9 +9,7 @@
 
 use reth_node_core::{
     args::{DefaultPayloadBuilderValues, DefaultTraceValues},
-    version::{
-        default_reth_version_metadata, try_init_version_metadata, RethCliVersionConsts,
-    },
+    version::{default_reth_version_metadata, try_init_version_metadata, RethCliVersionConsts},
 };
 use std::borrow::Cow;
 
@@ -48,10 +46,10 @@ fn abbreviate(sha: &str, len: usize) -> &str {
 }
 
 /// Retc's version metadata, in the shapes of Reth's (`reth` is what Reth itself reports):
-/// `short_version` `0.1.0 (c960ab3)`, `p2p_client_version` `retc/v0.1.0-c960ab3/aarch64-apple-darwin`,
-/// `extra_data` `retc/v0.1.0/macos`. `vergen_git_sha` has 8 characters, as Reth's metrics and
-/// `engine_getClientVersionV1` carry (the engine API wants the first four bytes); the other
-/// fields use 7.
+/// `short_version` `0.1.0 (c960ab3)`, `p2p_client_version`
+/// `retc/v0.1.0-c960ab3/aarch64-apple-darwin`, `extra_data` `retc/v0.1.0/macos`. `vergen_git_sha`
+/// has 8 characters, as Reth's metrics and `engine_getClientVersionV1` carry (the engine API wants
+/// the first four bytes); the other fields use 7.
 pub fn retc_version_metadata(
     build: &BuildInfo,
     reth: &RethCliVersionConsts,

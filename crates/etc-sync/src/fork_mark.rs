@@ -11,8 +11,8 @@
 
 use alloy_primitives::{BlockNumber, B256};
 use reth_provider::{
-    providers::ProviderNodeTypes, MetadataProvider, MetadataWriter, ProviderFactory,
-    ProviderError, ProviderResult,
+    providers::ProviderNodeTypes, MetadataProvider, MetadataWriter, ProviderError, ProviderFactory,
+    ProviderResult,
 };
 use thiserror::Error;
 

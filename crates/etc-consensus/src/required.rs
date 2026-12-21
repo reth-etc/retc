@@ -1,8 +1,8 @@
 //! The required blocks: one set of `number = hash` pairs the node holds every chain to, built at
 //! startup from the chain spec's pins, the release checkpoint with its ladder (one ancestor every
-//! 50,000 blocks) and the operator's `--required-block-hashes`. [`EtcConsensus`](crate::EtcConsensus)
-//! holds it and the node's driver reads it from there. Two sources that name different hashes
-//! for one number are a startup error ([`RequiredBlocksError`]).
+//! 50,000 blocks) and the operator's `--required-block-hashes`.
+//! [`EtcConsensus`](crate::EtcConsensus) holds it and the node's driver reads it from there. Two
+//! sources that name different hashes for one number are a startup error ([`RequiredBlocksError`]).
 //!
 //! Design: `docs/architecture/sync.md`, section "Required blocks".
 
@@ -112,7 +112,11 @@ pub enum RequiredBlocksError {
 impl fmt::Display for RequiredBlocksError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Conflict { number, first: (first, first_hash), second: (second, second_hash) } => {
+            Self::Conflict {
+                number,
+                first: (first, first_hash),
+                second: (second, second_hash),
+            } => {
                 write!(
                     f,
                     "required blocks conflict at block {number}: {first} requires {first_hash} \
@@ -231,13 +235,9 @@ impl RequiredBlocks {
     pub fn new(
         pairs: impl IntoIterator<Item = BlockNumHash>,
     ) -> Result<Self, RequiredBlocksConflict> {
-        merge(pairs.into_iter().map(|pair| ((), pair)))
-            .map(|blocks| Self { blocks })
-            .map_err(|(number, (_, first), (_, second))| RequiredBlocksConflict {
-                number,
-                first,
-                second,
-            })
+        merge(pairs.into_iter().map(|pair| ((), pair))).map(|blocks| Self { blocks }).map_err(
+            |(number, (_, first), (_, second))| RequiredBlocksConflict { number, first, second },
+        )
     }
 
     /// The set of a node: the chain spec's pins, the built-in checkpoint and its ladder unless
@@ -371,15 +371,14 @@ impl RequiredBlocks {
         } else {
             self.blocks.partition_point(|block| block.number < first)
         };
-        self.blocks[start..]
-            .iter()
-            .take_while(move |block| block.number <= last)
-            .filter_map(move |block| {
+        self.blocks[start..].iter().take_while(move |block| block.number <= last).filter_map(
+            move |block| {
                 // The run is consecutive, but this is a defence: find by number.
                 let index = usize::try_from(block.number - first).ok()?;
                 let header = headers.get(index).filter(|header| header.number == block.number)?;
                 (header.hash() != block.hash).then(|| (block.number, block.hash, header.hash()))
-            })
+            },
+        )
     }
 }
 
@@ -538,17 +537,28 @@ pub(crate) mod tests {
         let err = build(&with, false, &[pair(100, 9)]).unwrap_err();
         assert_eq!(
             err,
-            RequiredBlocksError::Conflict { number: 100, first: (Pin, hash(1)), second: (Operator, hash(9)) }
+            RequiredBlocksError::Conflict {
+                number: 100,
+                first: (Pin, hash(1)),
+                second: (Operator, hash(9))
+            }
         );
         let message = err.to_string();
         assert!(message.contains("conflict at block 100"), "{message}");
-        assert!(message.contains("the chain spec's pin") && message.contains("--required-block-hashes"), "{message}");
+        assert!(
+            message.contains("the chain spec's pin") && message.contains("--required-block-hashes"),
+            "{message}"
+        );
         assert!(!message.contains("--etc.no-checkpoint"), "{message}");
         // The operator against the checkpoint, with the way out in the message.
         let err = build(&with, false, &[pair(500, 6)]).unwrap_err();
         assert_eq!(
             err,
-            RequiredBlocksError::Conflict { number: 500, first: (Checkpoint, hash(5)), second: (Operator, hash(6)) }
+            RequiredBlocksError::Conflict {
+                number: 500,
+                first: (Checkpoint, hash(5)),
+                second: (Operator, hash(6))
+            }
         );
         let message = err.to_string();
         assert!(message.contains("block 500"), "{message}");
@@ -559,7 +569,11 @@ pub(crate) mod tests {
         let err = build(&spec(&[(500, 4)], Some((500, 5))), false, &[]).unwrap_err();
         assert_eq!(
             err,
-            RequiredBlocksError::Conflict { number: 500, first: (Pin, hash(4)), second: (Checkpoint, hash(5)) }
+            RequiredBlocksError::Conflict {
+                number: 500,
+                first: (Pin, hash(4)),
+                second: (Checkpoint, hash(5))
+            }
         );
         // Two pairs of the operator's own.
         let err = build(&with, false, &[pair(7, 1), pair(7, 2)]).unwrap_err();

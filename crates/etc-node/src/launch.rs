@@ -6,21 +6,21 @@
 //! Design: `docs/architecture/README.md`, section "How Retc plugs into Reth".
 
 use crate::{log::startup_lines, EtcArgs, EtcNode};
+use alloy_primitives::Address;
 use etc_chainspec::EtcChainSpec;
 use etc_consensus::{EtcConsensus, RequiredBlocks};
 use etc_engine::{engine_tree_config, td, EtcPayloadTypes};
 use etc_evm::EtcEvmConfig;
 use etc_mining::MiningConfig;
 use etc_network::{EtcNetwork, EtcNetworkPrimitives, PowNetworks};
-use alloy_primitives::Address;
+#[cfg(any(test, feature = "test-utils"))]
+use etc_sync::link::LinkRegistry;
 use etc_sync::{
     backfill::EtcBackfill,
     driver::{self, DriverConfig},
     link::{self, DriverEnd},
     local::{self, LocalBlocks, LocalInput},
 };
-#[cfg(any(test, feature = "test-utils"))]
-use etc_sync::link::LinkRegistry;
 use reth_chainspec::EthChainSpec;
 use reth_db::DatabaseEnv;
 use reth_ethereum_primitives::EthPrimitives;
@@ -127,7 +127,7 @@ pub fn compose(
         ),
     };
     let node = EtcNode::new(args, mining, required).with_driver_links(local);
-#[cfg(any(test, feature = "test-utils"))]
+    #[cfg(any(test, feature = "test-utils"))]
     let node = match shared_networks {
         Some(networks) => node.with_networks(networks),
         None => node,
@@ -143,7 +143,10 @@ pub fn compose(
 /// Where the mining service of a node finds the driver's link and local-block input.
 #[derive(Debug, Clone)]
 pub(crate) enum DriverLinks {
-    Own { link: DriverEnd, local: LocalBlocks },
+    Own {
+        link: DriverEnd,
+        local: LocalBlocks,
+    },
     /// By the node's static files directory, as its driver finds them.
     #[cfg(any(test, feature = "test-utils"))]
     Registry(LinkRegistry),
@@ -261,8 +264,8 @@ pub async fn launch(
     let chain_id = builder.config().chain.chain_id();
     let mining = args.mining_config(builder.config().builder.gas_limit, chain_id)?;
     // The required blocks: one set from the chain spec's pins, the built-in checkpoint and the
-    // operator's `--required-block-hashes`; a conflict refuses to start (`docs/architecture/sync.md`,
-    // "Required blocks").
+    // operator's `--required-block-hashes`; a conflict refuses to start
+    // (`docs/architecture/sync.md`, "Required blocks").
     let chain = builder.config().chain.clone();
     let (required, checkpoint) = RequiredBlocks::from_sources(
         &*chain,

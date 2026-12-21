@@ -2,15 +2,14 @@
 //! Frontier, Homestead (EIP-2) and Atlantis (EIP-100) steps, the chain's minimum, and the bomb
 //! with its ECIP-1010 pause and ECIP-1041 removal.
 
+use crate::{EtcHardfork, EtcHardforks};
 use alloy_consensus::{Header, EMPTY_OMMER_ROOT_HASH};
 use alloy_primitives::U256;
-use crate::{EtcHardfork, EtcHardforks};
 use reth_chainspec::EthereumHardfork;
 
 /// Minimum difficulty of any block on Classic mainnet, Mordor and a genesis without
 /// `minimumDifficulty`.
 pub const DEFAULT_MINIMUM_DIFFICULTY: u64 = 131_072;
-
 
 /// Divisor of the parent difficulty for one adjustment step.
 pub const DIFFICULTY_BOUND_DIVISOR: u64 = 2048;

@@ -94,9 +94,9 @@ pub fn dropped_storage(
 ) -> Vec<Address> {
     pre.iter()
         .filter(|(address, pre)| {
-            pre.nonce.is_zero()
-                && pre.code.is_empty()
-                && post.get(*address).is_some_and(|post| {
+            pre.nonce.is_zero() &&
+                pre.code.is_empty() &&
+                post.get(*address).is_some_and(|post| {
                     pre.storage.iter().any(|(slot, value)| {
                         !value.is_zero() && post.storage.get(slot).is_none_or(U256::is_zero)
                     })

@@ -71,8 +71,8 @@ pub fn uncle_reward(era: u64, block_number: u64, uncle_number: u64) -> U256 {
         U256::from(uncle_number)
             .wrapping_add(U256::from(8))
             .wrapping_sub(U256::from(block_number))
-            .wrapping_mul(U256::from(BASE_BLOCK_REWARD))
-            / U256::from(8)
+            .wrapping_mul(U256::from(BASE_BLOCK_REWARD)) /
+            U256::from(8)
     } else {
         uncle_inclusion_bonus(era)
     }

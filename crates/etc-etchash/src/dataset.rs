@@ -298,8 +298,8 @@ fn dataset_items_lanes<const L: usize>(cache: &[u8], first: u32) -> [[u32; HASH_
         let mut parent_rows = [0usize; L];
         for (lane, row) in parent_rows.iter_mut().enumerate() {
             let index = first + lane as u32;
-            *row = (fnv(index ^ parent, words[lane][parent as usize % HASH_WORDS]) % rows) as usize
-                * HASH_BYTES;
+            *row = (fnv(index ^ parent, words[lane][parent as usize % HASH_WORDS]) % rows) as usize *
+                HASH_BYTES;
         }
         for (lane_words, row) in words.iter_mut().zip(parent_rows) {
             for (i, word) in lane_words.iter_mut().enumerate() {
@@ -450,8 +450,12 @@ mod tests {
             fs::write(dir.path().join(leftover), vec![0u8; 4096]).unwrap();
         }
         // Another epoch's temporary, a big-endian file and a non-numeric suffix stay.
-        let keep =
-            [format!("{other}.456"), format!("{name}.be"), format!("{name}.txt"), format!("{name}.")];
+        let keep = [
+            format!("{other}.456"),
+            format!("{name}.be"),
+            format!("{name}.txt"),
+            format!("{name}."),
+        ];
         for file in &keep {
             fs::write(dir.path().join(file), b"keep").unwrap();
         }
@@ -601,8 +605,7 @@ mod tests {
         if fs::hard_link(&source, &target).is_err() {
             fs::copy(&source, &target).unwrap();
         }
-        let dataset =
-            Dataset::load(dir.path(), 1, seed).unwrap().expect("reference file loads");
+        let dataset = Dataset::load(dir.path(), 1, seed).unwrap().expect("reference file loads");
         assert_eq!(dataset.full_size(), dataset_size(1));
 
         let cache = make_cache(cache_epoch);

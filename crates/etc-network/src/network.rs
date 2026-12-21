@@ -21,6 +21,7 @@ use reth_dns_discovery::DnsDiscoveryConfig;
 use reth_eth_wire::{protocol::Protocol, HelloMessage, HelloMessageWithProtocols};
 use reth_ethereum_primitives::{Block, EthPrimitives};
 use reth_network::{
+    eth_requests::EthRequestHandler,
     import::{
         BlockImport, BlockImportError, BlockImportEvent, BlockImportOutcome, BlockValidation,
         NewBlockEvent,
@@ -28,7 +29,6 @@ use reth_network::{
     message::NewBlockMessage,
     primitives::BasicNetworkPrimitives,
     types::{DisconnectReason, EthVersion, GetBlockHeaders, NewBlock, NewBlockHashes},
-    eth_requests::EthRequestHandler,
     NetworkHandle, NetworkManager, NetworkPrimitives,
 };
 use reth_network_api::{PeerId, PeerRequest, Peers, PeersInfo};
@@ -136,8 +136,8 @@ type Disconnect = Arc<OnceLock<Box<dyn Fn(PeerId) + Send + Sync>>>;
 /// Disconnects `peer` when `err` is a seal that fails verification: the work is provably wrong,
 /// as in the reference client, which drops the peer (`UselessPeer`).
 fn drop_for_bad_seal(disconnect: &Disconnect, peer: PeerId, err: &ConsensusError) {
-    if matches!(err.downcast_other_ref::<EtcConsensusError>(), Some(EtcConsensusError::Seal(_)))
-        && let Some(disconnect) = disconnect.get()
+    if matches!(err.downcast_other_ref::<EtcConsensusError>(), Some(EtcConsensusError::Seal(_))) &&
+        let Some(disconnect) = disconnect.get()
     {
         disconnect(peer);
     }
@@ -488,9 +488,9 @@ where
     // Reth only knows the DNS trees of the chains in `alloy-chains`; the disable flags stay in
     // effect.
     let discovery = &network_args.discovery;
-    if !discovery.disable_discovery
-        && !discovery.disable_dns_discovery
-        && let Some(dns_network) = &spec.params.dns_network
+    if !discovery.disable_discovery &&
+        !discovery.disable_dns_discovery &&
+        let Some(dns_network) = &spec.params.dns_network
     {
         config = config.dns_discovery(DnsDiscoveryConfig {
             bootstrap_dns_networks: Some(std::iter::once(dns_network.parse()?).collect()),
@@ -544,8 +544,8 @@ where
     let (inner_tx, inner_rx) = mpsc::channel(ETH_REQUEST_CHANNEL_CAPACITY);
     network.set_eth_request_handler(front_tx);
     let server = SideBlockServer::new(ctx.provider().clone(), side, front_rx, inner_tx);
-    let eth = EthRequestHandler::new(ctx.provider().clone(), inner_rx)
-        .with_blob_store(pool.blob_store());
+    let eth =
+        EthRequestHandler::new(ctx.provider().clone(), inner_rx).with_blob_store(pool.blob_store());
     let executor = ctx.task_executor();
     executor.spawn_critical_blocking_task("p2p txpool", txpool);
     executor.spawn_critical_blocking_task("p2p eth request handler", eth);
@@ -692,8 +692,7 @@ mod tests {
     use futures::task::noop_waker_ref;
     use reth_chainspec::EthChainSpec;
     use reth_network::types::BlockHashNumber;
-    use std::assert_matches;
-    use std::time::Duration;
+    use std::{assert_matches, time::Duration};
 
     /// A [`PowNetwork`] with a fresh block import channel pair.
     fn network() -> (PowNetwork, mpsc::Receiver<BlockImportEvent<NewBlock<Block>>>) {
@@ -809,8 +808,8 @@ mod tests {
             peers.push(peer);
         }
         tokio::time::timeout(Duration::from_secs(30), async {
-            while node.num_connected_peers() < PEERS
-                || peers.iter().any(|peer| peer.num_connected_peers() < 1)
+            while node.num_connected_peers() < PEERS ||
+                peers.iter().any(|peer| peer.num_connected_peers() < 1)
             {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
@@ -1076,9 +1075,8 @@ mod tests {
 
         // The same far-behind sibling with a wrong difficulty is rejected and not forwarded. Its
         // outcome comes after nothing else, so the sibling above produced none.
-        let mut header = valid_chain(Some(&canonical[2]), 1, STEADY_BLOCK_TIME, 2)
-            .remove(0)
-            .unseal();
+        let mut header =
+            valid_chain(Some(&canonical[2]), 1, STEADY_BLOCK_TIME, 2).remove(0).unseal();
         header.difficulty += alloy_primitives::U256::from(1);
         let message = new_block_message(Block { header, body: Default::default() });
         import.on_new_block(peer, NewBlockEvent::Block(message));
@@ -1254,10 +1252,8 @@ mod tests {
         head: &SealedHeader,
         ahead: u64,
     ) -> NewBlockMessage<NewBlock<Block>> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
         let timestamp = now + ahead;
         let header = Header {
             parent_hash: head.hash(),
@@ -1445,9 +1441,7 @@ mod tests {
                 other => panic!("{source:?}: not a consensus error: {other:?}"),
             }
             assert!(
-                tokio::time::timeout(Duration::from_millis(100), driver_side.recv())
-                    .await
-                    .is_err(),
+                tokio::time::timeout(Duration::from_millis(100), driver_side.recv()).await.is_err(),
                 "{source:?}: the block was forwarded to the driver"
             );
         }
@@ -1501,10 +1495,10 @@ mod tests {
             import.on_new_block(PeerId::random(), NewBlockEvent::Block(message));
 
             assert_matches!(
-                    tokio::time::timeout(Duration::from_secs(10), driver_side.recv()).await,
-                    Ok(Ok(EtcBlockAnnouncement::Block { hash: h, .. })) if h == hash,
-                    "{source:?}",
-                );
+                tokio::time::timeout(Duration::from_secs(10), driver_side.recv()).await,
+                Ok(Ok(EtcBlockAnnouncement::Block { hash: h, .. })) if h == hash,
+                "{source:?}",
+            );
             // No outcome: the peer is neither penalised nor is the block relayed.
             tokio::time::sleep(Duration::from_millis(200)).await;
             assert_matches!(

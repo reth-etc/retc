@@ -1,10 +1,11 @@
 //! Peer admission, peer cooldowns, required-block checks and fetch quotas of the driver; design in
 //! `docs/architecture/sync.md`, "Peers".
 
-use super::live::FetchOutcome;
-use super::{spawn_work, Driver, SyncProvider};
-use crate::driver::chain::{self, ChainProbe};
-use crate::report::BestPeer;
+use super::{live::FetchOutcome, spawn_work, Driver, SyncProvider};
+use crate::{
+    driver::chain::{self, ChainProbe},
+    report::BestPeer,
+};
 use alloy_eips::BlockNumHash;
 use alloy_primitives::{
     map::{B256Set, FbMap, FbSet},
@@ -81,9 +82,10 @@ impl PeerCooldowns {
     /// peer resting for an hour after a refused unwind stays so when a shorter one follows.
     pub(super) fn insert(&mut self, peer: PeerId, until: Instant, now: Instant) {
         self.until.retain(|_, until| *until > now);
-        if self.until.len() >= PEER_COOLDOWN_CAPACITY
-            && !self.until.contains_key(&peer)
-            && let Some(oldest) = self.until.iter().min_by_key(|(_, until)| **until).map(|(id, _)| *id)
+        if self.until.len() >= PEER_COOLDOWN_CAPACITY &&
+            !self.until.contains_key(&peer) &&
+            let Some(oldest) =
+                self.until.iter().min_by_key(|(_, until)| **until).map(|(id, _)| *id)
         {
             self.until.remove(&oldest);
         }
@@ -281,9 +283,9 @@ impl PeerState {
         // A peer on cooldown cannot replace its claim: it would re-enter the candidates
         // with a new head at once (see `PEER_COOLDOWN`).
         let cooling = self.is_peer_cooling(&peer);
-        if !cooling
-            && let Some(head) = self.peers.get_mut(&peer)
-            && td > head.td
+        if !cooling &&
+            let Some(head) = self.peers.get_mut(&peer) &&
+            td > head.td
         {
             *head = PeerHead { td, hash };
             self.peer_numbers.insert(peer, number);
@@ -390,7 +392,6 @@ where
     P: SyncProvider,
     C: BlockClient<Block = Block> + 'static,
 {
-
     /// Records the head a peer announced in its `Status` and forgets closed sessions. A peer
     /// without a total difficulty (`eth/69` and later) is never a sync source.
     pub(crate) async fn on_peer_event(&mut self, event: PeerEvent) {
@@ -603,7 +604,8 @@ where
                 self.catch_up().await;
             }
             Err(CheckFault::Unanswered) => {
-                let wait = if state.tries <= CHECK_QUICK_TRIES { CHECK_RETRY } else { CHECK_SLOW_RETRY };
+                let wait =
+                    if state.tries <= CHECK_QUICK_TRIES { CHECK_RETRY } else { CHECK_SLOW_RETRY };
                 state.retry_at = Some(Instant::now() + wait);
                 debug!(target: "etc::driver", %peer, tries = state.tries, "the peer did not show a required block; it is not a sync source yet");
             }

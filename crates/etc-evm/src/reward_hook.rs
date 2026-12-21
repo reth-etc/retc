@@ -43,7 +43,8 @@ pub(crate) fn apply_rewards(
 
     let mut pending = PendingState::default();
     for (address, increment) in increments {
-        let original = executor.evm_mut().read_account_info(&address).map_err(map_database_error)?;
+        let original =
+            executor.evm_mut().read_account_info(&address).map_err(map_database_error)?;
         let mut current = original.clone().unwrap_or_else(AccountInfo::empty);
         // Wraps in 256 bits like the reference, whose rewards wrap from era 97.
         current.balance = current.balance.wrapping_add(increment);
@@ -70,14 +71,13 @@ mod tests {
         evm::{registry::HandlerError, InMemoryDB},
     };
     use reth_chainspec::Chain;
-    use reth_ethereum_primitives::{Block, BlockBody};
-    use reth_ethereum_primitives::{Receipt, TransactionSigned};
-    use reth_evm::{
-        execute::BlockValidationError, BlockExecutionOutput, ConfigureEvm, Executor,
-    };
+    use reth_ethereum_primitives::{Block, BlockBody, Receipt, TransactionSigned};
+    use reth_evm::{execute::BlockValidationError, BlockExecutionOutput, ConfigureEvm, Executor};
     use reth_primitives_traits::RecoveredBlock;
-    use std::assert_matches;
-    use std::sync::{mpsc, Arc};
+    use std::{
+        assert_matches,
+        sync::{mpsc, Arc},
+    };
 
     const MINER: Address = address!("0x893defcfe8dc3b7fe2b95c2ddd6415ac2f1eb582");
     const SENDER: Address = address!("0xa94f5374fce5edbc8e2a8697c15331677e6ebf0b");

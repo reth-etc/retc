@@ -202,7 +202,11 @@ impl Facts {
     /// The local head: the last block every stage finished while the pipeline runs, the best block
     /// otherwise.
     pub const fn head(&self) -> u64 {
-        if self.running() { self.finish() } else { self.best }
+        if self.running() {
+            self.finish()
+        } else {
+            self.best
+        }
     }
 }
 
@@ -317,10 +321,7 @@ impl Meter {
             let elapsed = secs - from_secs;
             (elapsed > 0.0).then(|| value.saturating_sub(from) as f64 / elapsed)
         };
-        let speed = Speed {
-            now: self.last.and_then(rate),
-            avg: self.first.and_then(rate),
-        };
+        let speed = Speed { now: self.last.and_then(rate), avg: self.first.and_then(rate) };
         self.first.get_or_insert((secs, value));
         self.last = Some((secs, value));
         speed
@@ -445,9 +446,7 @@ impl Progress {
             Phase::Pipeline { stage, done, of } => {
                 (Key::Stage(*stage, facts.headers()), stage.as_str(), *done, *of, "blocks")
             }
-            Phase::Handed { to } => {
-                (Key::Handed, "Handover", 0, to.saturating_sub(head), "blocks")
-            }
+            Phase::Handed { to } => (Key::Handed, "Handover", 0, to.saturating_sub(head), "blocks"),
             Phase::Live { target } => (Key::Live, "Live", head, *target, "blocks"),
         };
         if self.key != Some(key) {
@@ -478,19 +477,15 @@ impl Progress {
             percent(done, of),
             fmt_rate(speed.now),
         );
-        if phase_is_execution(phase)
-            && let Some((processed, _)) = facts.gas
+        if phase_is_execution(phase) &&
+            let Some((processed, _)) = facts.gas
         {
             let gas = self.gas.sample(secs, processed / 1_000_000);
             line.push_str(&format!(", {} MGas/s", fmt_rate(gas.now)));
         }
         line.push_str(&format!(" | head #{}", fmt_int(head)));
         if let Some(best) = view.best_known().filter(|best| *best >= head) {
-            line.push_str(&format!(
-                " of #{} ({:.2}%)",
-                fmt_int(best),
-                percent(head, best)
-            ));
+            line.push_str(&format!(" of #{} ({:.2}%)", fmt_int(best), percent(head, best)));
             line.push_str(&format!(" | avg {} blocks/s", fmt_rate(chain_avg)));
             if let Some(left) = eta(best - head, chain_avg) {
                 line.push_str(&format!(" | ETA {}", fmt_eta(left)));
@@ -991,9 +986,7 @@ mod tests {
         progress.line(0.0, phase_start, &at_start, &view, 5);
         let at_end = facts(100_000, [100_000; 13]);
         let walk = WalkView { stage: WalkStage::Headers, done: 1, of: 100_000 };
-        let line = progress
-            .line(50.0, Phase::Walk(walk), &at_end, &view, 5)
-            .unwrap();
+        let line = progress.line(50.0, Phase::Walk(walk), &at_end, &view, 5).unwrap();
         assert!(line.contains("avg 2,000 blocks/s"), "{line}");
         assert!(line.contains("ETA 7m 30s"), "{line}");
         assert!(line.contains("head #100,000 of #1,000,000 (10.00%)"), "{line}");

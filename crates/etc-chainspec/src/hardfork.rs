@@ -137,8 +137,9 @@ impl EtcForkBlocks {
         }
     }
 
-    /// The ECIP-1010 pause block and length: from `pause` (else Die Hard, unless the bomb is removed
-    /// by then, as on Mordor) to Gotham; no length without Gotham, 0 when Gotham is not after it.
+    /// The ECIP-1010 pause block and length: from `pause` (else Die Hard, unless the bomb is
+    /// removed by then, as on Mordor) to Gotham; no length without Gotham, 0 when Gotham is not
+    /// after it.
     pub fn ecip1010_pause(&self, pause: Option<u64>) -> (Option<u64>, Option<u64>) {
         let pause = pause
             .or_else(|| self.die_hard.filter(|&die_hard| self.defuse.is_none_or(|d| die_hard < d)));

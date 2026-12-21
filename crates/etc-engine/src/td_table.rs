@@ -134,8 +134,8 @@ where
         if let Some(td) = self.header_td(hash)? {
             return Ok(Some(td));
         }
-        if let Some(header) = self.provider.header(hash)?
-            && let Some(td) = self.compute(&header)?
+        if let Some(header) = self.provider.header(hash)? &&
+            let Some(td) = self.compute(&header)?
         {
             self.insert(hash, td)?;
             return Ok(Some(td));
@@ -313,10 +313,10 @@ where
             true
         }
         Ok(None) => {
-            if let Ok(number) = store.provider.best_block_number()
-                && let Ok(Some(header)) = store.provider.sealed_header(number)
-                && *reported != Some(header.hash())
-                && let Some(head) = store.head_with_td(Head {
+            if let Ok(number) = store.provider.best_block_number() &&
+                let Ok(Some(header)) = store.provider.sealed_header(number) &&
+                *reported != Some(header.hash()) &&
+                let Some(head) = store.head_with_td(Head {
                     number,
                     hash: header.hash(),
                     difficulty: header.difficulty(),

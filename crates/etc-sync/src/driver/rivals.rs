@@ -10,9 +10,11 @@
 //! Design: `docs/architecture/cheap-chain.md`, "Comparing the claimants at the chunk tip", and
 //! `docs/architecture/sync.md`, "Comparing the claimants".
 
-use super::catch_up::{Descent, ResolveOutcome, Resolved, SyncRequest, Weighing};
-use super::chain::{ChainProbe, ProbeFault, FUTURE_HEAD_MARGIN};
-use super::is_better_head;
+use super::{
+    catch_up::{Descent, ResolveOutcome, Resolved, SyncRequest, Weighing},
+    chain::{ChainProbe, ProbeFault, FUTURE_HEAD_MARGIN},
+    is_better_head,
+};
 use crate::link::unix_now;
 use alloy_consensus::{constants::MAXIMUM_EXTRA_DATA_SIZE, Header};
 use alloy_eips::merge::ALLOWED_FUTURE_BLOCK_TIME_SECONDS;
@@ -45,9 +47,9 @@ pub(super) const fn budget(first: Duration) -> Duration {
 /// a parent (zero difficulty, extra data over 32 bytes, more gas used than the limit): no honest
 /// peer sends one, so it is reported and its dissent ignored.
 fn breaks_seal_free_rules(header: &Header) -> bool {
-    header.difficulty.is_zero()
-        || header.extra_data.len() > MAXIMUM_EXTRA_DATA_SIZE
-        || header.gas_used > header.gas_limit
+    header.difficulty.is_zero() ||
+        header.extra_data.len() > MAXIMUM_EXTRA_DATA_SIZE ||
+        header.gas_used > header.gas_limit
 }
 
 /// Whether `outcome`, of a dissenting claim's resolution, is a failure that
@@ -57,10 +59,7 @@ pub(super) const fn failed(outcome: &ResolveOutcome) -> bool {
     match outcome {
         ResolveOutcome::Target { weighing, .. } => matches!(
             weighing,
-            Weighing::Walked(
-                Descent::Refused(_) | Descent::ForkTooDeep | Descent::Deferred(_),
-                _
-            )
+            Weighing::Walked(Descent::Refused(_) | Descent::ForkTooDeep | Descent::Deferred(_), _)
         ),
         ResolveOutcome::Busy | ResolveOutcome::LocalHead(_) => false,
         _ => true,

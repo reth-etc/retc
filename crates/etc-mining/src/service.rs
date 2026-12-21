@@ -360,8 +360,8 @@ impl Cadence {
     fn grow(&mut self, ratio: f64) {
         let prev = self.interval.as_secs_f64();
         let target = prev / ratio.max(0.1);
-        let next = ADJUST_RATIO
-            .mul_add(target + ADJUST_BIAS.as_secs_f64(), prev * (1.0 - ADJUST_RATIO));
+        let next =
+            ADJUST_RATIO.mul_add(target + ADJUST_BIAS.as_secs_f64(), prev * (1.0 - ADJUST_RATIO));
         self.interval = Duration::from_secs_f64(next.min(MAX_RECOMMIT.as_secs_f64()));
     }
 
@@ -473,7 +473,11 @@ impl<S: TemplateSource, T: ChainIndex, L: LocalCountsSource> Core<S, T, L> {
     /// The first build on a head. The empty block is only for sealing: without `--mine` go
     /// straight to full.
     const fn first_kind(&self) -> Kind {
-        if self.mine { Kind::Empty } else { Kind::Full }
+        if self.mine {
+            Kind::Empty
+        } else {
+            Kind::Full
+        }
     }
 
     /// Clears the slots when nothing has been published for the head: they still hold the
@@ -513,13 +517,8 @@ impl<S: TemplateSource, T: ChainIndex, L: LocalCountsSource> Core<S, T, L> {
         let interrupt = Arc::new(Interrupt::default());
         // Cleared now so transactions arriving during the build set it again.
         let took_txs = kind == Kind::Full && std::mem::take(&mut self.new_txs);
-        self.running = Some(Running {
-            id,
-            kind,
-            interrupt: interrupt.clone(),
-            resubmitted: false,
-            took_txs,
-        });
+        self.running =
+            Some(Running { id, kind, interrupt: interrupt.clone(), resubmitted: false, took_txs });
         self.side_pending = false;
         self.recommit_at = Some(TimerInstant::now() + self.cadence.interval);
 
@@ -797,7 +796,9 @@ mod tests {
             self.started.fetch_add(1, Ordering::SeqCst);
             let panics = &self.panics;
             if with_txs &&
-                panics.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok()
+                panics
+                    .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                    .is_ok()
             {
                 panic!("a failing build");
             }
@@ -923,8 +924,7 @@ mod tests {
             let counts = Counts::default();
             let genesis = header(0, B256::ZERO, OTHER);
             let chain = Indexed::default();
-            let config =
-                MiningConfig::new(ETHERBASE, Bytes::new(), None, None, None, false);
+            let config = MiningConfig::new(ETHERBASE, Bytes::new(), None, None, None, false);
             let service = MiningService::new(ServiceInputs {
                 source: source.clone(),
                 registry: registry.clone(),
@@ -1589,7 +1589,8 @@ mod tests {
                 [(genesis.hash(), (genesis.clone(), vec![])), (b1.hash(), (b1.clone(), vec![]))]
                     .into_iter()
                     .collect();
-            consensus.set_ancestor_lookup(AncestorLookup::new(move |hash| known.get(&hash).cloned()));
+            consensus
+                .set_ancestor_lookup(AncestorLookup::new(move |hash| known.get(&hash).cloned()));
             let tx = transfer(0);
             let len = alloy_eips::eip2718::Encodable2718::encode_2718_len(tx.inner());
             pool.add_transaction(TransactionOrigin::External, EthPooledTransaction::new(tx, len))
@@ -1601,8 +1602,7 @@ mod tests {
             let (_phase, phase_rx) = watch::channel(SyncPhase::Idle);
             let (driver, _backfill) = link::pair(RequiredBlocks::none());
             let (_heads, heads_rx) = broadcast::channel(16);
-            let config =
-                MiningConfig::new(ETHERBASE, Bytes::new(), None, None, None, false);
+            let config = MiningConfig::new(ETHERBASE, Bytes::new(), None, None, None, false);
             let mut template = registry.subscribe_template();
             let service = MiningService::new(ServiceInputs {
                 source: templates(&factory, &pool, &evm_config, &consensus),

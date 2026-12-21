@@ -1,4 +1,5 @@
-//! The work registry and the two current slots: the template (every node) and the work (mining only).
+//! The work registry and the two current slots: the template (every node) and the work (mining
+//! only).
 
 use alloy_primitives::{B256, U256};
 use alloy_rpc_types_eth::Work as RpcWork;

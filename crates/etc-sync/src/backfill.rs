@@ -11,29 +11,22 @@
 //! Design: `docs/architecture/sync.md`, sections "The backfill", "The fork mark and the crash
 //! window" and "Verdicts".
 
+#[cfg(any(test, feature = "test-utils"))]
+use crate::link::LinkRegistry;
 use crate::{
     driver::is_better_head,
     fork_mark::{ForkMark, ForkMarkStore},
     link::{ActiveRun, BackfillEnd, Chunk, VerdictKind},
 };
-#[cfg(any(test, feature = "test-utils"))]
-use crate::link::LinkRegistry;
 use alloy_consensus::Header;
 use alloy_eips::eip1898::BlockWithParent;
 use alloy_primitives::{BlockHash, BlockNumber, B256};
 use etc_engine::td::TdStore;
 use futures::FutureExt;
-use reth_db_api::{
-    cursor::DbCursorRW,
-    tables,
-    transaction::DbTxMut,
-    RawKey, RawTable, RawValue,
-};
 use reth_config::config::StageConfig;
 use reth_consensus::noop::NoopConsensus;
-use reth_downloaders::{
-    bodies::noop::NoopBodiesDownloader, headers::noop::NoopHeaderDownloader,
-};
+use reth_db_api::{cursor::DbCursorRW, tables, transaction::DbTxMut, RawKey, RawTable, RawValue};
+use reth_downloaders::{bodies::noop::NoopBodiesDownloader, headers::noop::NoopHeaderDownloader};
 use reth_engine_tree::backfill::{BackfillAction, BackfillEvent, BackfillSync};
 use reth_ethereum_primitives::{Block, EthPrimitives};
 use reth_etl::Collector;
@@ -42,9 +35,9 @@ use reth_node_builder::sync::{BackfillContext, BackfillSyncBuilder};
 use reth_primitives_traits::SealedHeader;
 use reth_provider::{
     providers::{ProviderNodeTypes, StaticFileWriter},
-    BlockHashReader, DBProvider, DatabaseProviderFactory, HeaderSyncGapProvider,
-    MetadataProvider, ProviderFactory, StageCheckpointReader, StageCheckpointWriter,
-    StaticFileProviderFactory, StaticFileSegment,
+    BlockHashReader, DBProvider, DatabaseProviderFactory, HeaderSyncGapProvider, MetadataProvider,
+    ProviderFactory, StageCheckpointReader, StageCheckpointWriter, StaticFileProviderFactory,
+    StaticFileSegment,
 };
 use reth_stages::{
     sets::DefaultStages,
@@ -54,10 +47,10 @@ use reth_stages_api::{
     ControlFlow, ExecInput, Pipeline, PipelineBuilder, PipelineError, PipelineTarget,
     PipelineWithResult, StageSet, UnwindInput,
 };
-use reth_static_file::StaticFileProducer;
 use reth_stages_types::{
     CheckpointBlockRange, EntitiesCheckpoint, HeadersCheckpoint, StageCheckpoint, StageId,
 };
+use reth_static_file::StaticFileProducer;
 use reth_tasks::Runtime;
 use std::{
     fmt,
@@ -218,7 +211,9 @@ impl EtcBackfill {
     }
 }
 
-impl<N: ProviderNodeTypes<Primitives = EthPrimitives>, C> BackfillSyncBuilder<N, C> for EtcBackfill {
+impl<N: ProviderNodeTypes<Primitives = EthPrimitives>, C> BackfillSyncBuilder<N, C>
+    for EtcBackfill
+{
     type Backfill = EtcBackfillSync<N>;
 
     /// Rolls a node that rests on a fork's prefix back to the fork's base, before Reth reads the
@@ -353,8 +348,8 @@ where
     }
 
     fn poll(&mut self, cx: &mut Context<'_>) -> Poll<BackfillEvent> {
-        if let State::Idle(pipeline) = &mut self.state
-            && let Some(active) = self.pending.take()
+        if let State::Idle(pipeline) = &mut self.state &&
+            let Some(active) = self.pending.take()
         {
             let target = active.target();
             let pipeline = pipeline.take().expect("an idle backfill owns its pipeline");
@@ -494,15 +489,16 @@ where
             .ok_or_else(|| fatal(format!("no header at {headers}")))?;
         let own = link
             .peek_chunk(head, |chunk| chunk.header(headers).map(SealedHeader::hash))
-            .flatten()
-            == Some(tip);
+            .flatten() ==
+            Some(tip);
         let watched = run_watched(shared, pipeline, tip).await?;
         let ctrl = match watched {
             Watched::Done(ctrl) => Some(ctrl),
             Watched::Stalled => {
-                // The interrupted sub-chunk's headers go; the node rests at Finish. Only the chunk of
-                // this very target is condemned with it; another target's chunk is synced from where
-                // the node rests, or declined as `RolledBack` if it was anchored above it.
+                // The interrupted sub-chunk's headers go; the node rests at Finish. Only the chunk
+                // of this very target is condemned with it; another target's chunk
+                // is synced from where the node rests, or declined as `RolledBack`
+                // if it was anchored above it.
                 let stored = stored_bodies(&shared.factory)?;
                 let rest = give_up_run(shared, pipeline, stored).await?;
                 let block = stored + 1;
@@ -660,8 +656,7 @@ where
                 let keep = if bad.is_none() { row_below(headers, &bad_block) } else { None }
                     .filter(|&keep| {
                         let number = headers[keep].number;
-                        (finish..=number).contains(&target)
-                            && may_end_at(&plan, finish, number)
+                        (finish..=number).contains(&target) && may_end_at(&plan, finish, number)
                     });
                 let Some(keep) = keep else {
                     // Nothing to cut, or a second bad block, lower than the first: the pass ran
@@ -765,8 +760,8 @@ struct Plan {
     /// Whether the attachment is below the database's tip: the pipeline has to unwind to it.
     fork: bool,
     /// The block the run must reach before the node may rest on the chunk: the first block that
-    /// beats the local head when it is not the attachment's child, or for a resumed fork the mark's
-    /// block. `None` for a plain extension of the local head.
+    /// beats the local head when it is not the attachment's child, or for a resumed fork the
+    /// mark's block. `None` for a plain extension of the local head.
     first_chunk_reaches: Option<BlockNumber>,
     /// The last block of the fork's window, run one block at a time: `first_chunk_reaches`.
     alone_to: BlockNumber,
@@ -800,7 +795,8 @@ where
     let base = chunk.base();
     // Required blocks, before anything is written (the driver refuses such a chain first; this is
     // the backfill's own defence). A block in the peer's headers is the peer's (`RequiredBlock`);
-    // one in the covered prefix or already in the database is the node's own (`RequiredBlockLocal`).
+    // one in the covered prefix or already in the database is the node's own
+    // (`RequiredBlockLocal`).
     let first_number = chunk.headers()[0].number;
     let mut local_conflict = None;
     for (number, required, found) in shared.link.required().conflicts_in(chunk.headers()) {
@@ -887,8 +883,8 @@ where
         // Blocks the engine holds above the database tip are dropped when the run ends, so a chunk
         // that attaches there and starts lighter than that head must beat it in its first
         // sub-chunk, like a fork. Not a chunk that contains the local head: it extends it.
-        let extends_local = local.number > attachment
-            && chunk.header(local.number).is_some_and(|header| header.hash() == local.hash());
+        let extends_local = local.number > attachment &&
+            chunk.header(local.number).is_some_and(|header| header.hash() == local.hash());
         if extends_local {
             resumed
         } else {
@@ -1232,8 +1228,8 @@ pub(crate) fn settle_fork_mark<N: ProviderNodeTypes>(
     let (rocksdb, static_files) = factory.check_consistency()?;
     let provider = factory.provider()?;
     let finish = provider.get_stage_checkpoint(StageId::Finish)?;
-    let partial_trie = provider.get_metadata(PARTIAL_TRIE_UNWIND_KEY)?.is_some()
-        || finish
+    let partial_trie = provider.get_metadata(PARTIAL_TRIE_UNWIND_KEY)?.is_some() ||
+        finish
             .and_then(|checkpoint| checkpoint.finish_stage_checkpoint())
             .and_then(|finish| finish.partial_state_trie())
             .is_some();
@@ -1445,6 +1441,7 @@ impl EtcBackfill {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloy_consensus::BlockHeader as _;
     use alloy_primitives::{B256, U256};
     use etc_consensus::test_utils::valid_chain;
     use etc_engine::test_utils::{insert_canonical, test_factory, TestFactory};
@@ -1462,7 +1459,6 @@ mod tests {
             error::HeadersDownloaderResult,
         },
     };
-    use alloy_consensus::BlockHeader as _;
     use reth_provider::{
         BlockBodyIndicesProvider, BlockHashReader, BlockNumReader, BlockReader,
         DatabaseProviderFactory, HeaderProvider, StorageSettingsCache,
@@ -1473,8 +1469,9 @@ mod tests {
     };
     use reth_stages_types::StageCheckpoint;
     use reth_storage_errors::provider::ProviderError;
-    use std::assert_matches;
-    use std::{ops::RangeInclusive, pin::Pin, sync::atomic::AtomicU64, task::Waker};
+    use std::{
+        assert_matches, ops::RangeInclusive, pin::Pin, sync::atomic::AtomicU64, task::Waker,
+    };
     use tokio::sync::watch;
 
     use reth_db_api::models::StorageSettings;
@@ -1558,10 +1555,8 @@ mod tests {
     ) -> Poll<reth_stages_api::ExecOutput> {
         let (_tx, rx) = watch::channel(tip);
         let mut stage = HeaderStage::new(factory.clone(), downloader, rx, EtlConfig::default());
-        let input = ExecInput {
-            target: Some(target),
-            checkpoint: Some(StageCheckpoint::new(checkpoint)),
-        };
+        let input =
+            ExecInput { target: Some(target), checkpoint: Some(StageCheckpoint::new(checkpoint)) };
         let mut cx = Context::from_waker(Waker::noop());
         match Stage::<StageProvider>::poll_execute_ready(&mut stage, &mut cx, input) {
             Poll::Pending => return Poll::Pending,
@@ -1675,7 +1670,8 @@ mod tests {
         /// Responses handed over before anything else, whatever the range: what Reth's task
         /// downloader has already sent for a range it was working on.
         late: Arc<std::sync::Mutex<Vec<Vec<BlockResponse<Block>>>>>,
-        /// The most blocks a response holds (0: the whole range), so the Bodies stage commits part.
+        /// The most blocks a response holds (0: the whole range), so the Bodies stage commits
+        /// part.
         lot: Arc<AtomicU64>,
         /// Whether a body is served once only, as by a source that then leaves.
         once: Arc<AtomicBool>,
@@ -1742,7 +1738,7 @@ mod tests {
                 let Some(header) = provider.sealed_header(number).unwrap() else {
                     return Poll::Pending;
                 };
-                assert!(header.is_empty() , "block {number} must be an empty block");
+                assert!(header.is_empty(), "block {number} must be an empty block");
                 headers.push(header);
             }
             let mut served = self.control.served.lock().unwrap();
@@ -1848,10 +1844,7 @@ mod tests {
         drop(writer);
         drop(provider);
 
-        assert_matches!(
-            factory.local_tip_header(N as u64),
-            Err(ProviderError::HeaderNotFound(_))
-        );
+        assert_matches!(factory.local_tip_header(N as u64), Err(ProviderError::HeaderNotFound(_)));
     }
 
     /// The headers a failed or unwound run leaves in `HeaderNumbers` are removed by the stage's
@@ -1886,7 +1879,8 @@ mod tests {
         }
     }
 
-    // ---- the backfill over a chunk, with the real Headers and Bodies stages ----------------------
+    // ---- the backfill over a chunk, with the real Headers and Bodies stages
+    // ----------------------
 
     use crate::{
         driver::is_better_head,
@@ -1896,8 +1890,8 @@ mod tests {
     use alloy_eips::BlockNumHash;
     use etc_consensus::{test_utils::STEADY_BLOCK_TIME, RequiredBlocks};
     use etc_engine::test_utils::test_store;
-    use reth_prune::PruneModes;
     use reth_provider::test_utils::MockNodeTypesWithDB;
+    use reth_prune::PruneModes;
     use reth_stages::stages::FinishStage;
     use reth_static_file::StaticFileProducer;
 
@@ -2311,10 +2305,7 @@ mod tests {
         // A gap: the chunk starts above the database's tip. (Its base is block 10, the database
         // stops at 5.)
         let mut node = Node::new(canonical.clone()).await;
-        let base = base_of(
-            &far[4],
-            total_difficulty(&canonical) + total_difficulty(&far[..5]),
-        );
+        let base = base_of(&far[4], total_difficulty(&canonical) + total_difficulty(&far[..5]));
         node.hand_over_on(base, &far[5..]);
         assert_declined(&mut node, head, VerdictKind::Unattached).await;
 
@@ -2732,9 +2723,8 @@ mod tests {
         node.sync(head).await.unwrap();
 
         // The backfill itself left the blocks it wrote a prefix...
-        let stored: Vec<bool> = (0..=20)
-            .map(|number| node.td_of(node.hash_at(number).unwrap()).is_some())
-            .collect();
+        let stored: Vec<bool> =
+            (0..=20).map(|number| node.td_of(node.hash_at(number).unwrap()).is_some()).collect();
         assert!(stored.iter().all(|stored| *stored), "{stored:?}");
         // ...and the indexer finds nothing to do, nothing below a stored block is skipped.
         assert_every_canonical_block_has_a_td(&node);
@@ -2811,7 +2801,11 @@ mod tests {
             assert_eq!(checkpoints(&node.factory).unwrap(), (9, 9), "{damage}");
             let recorded = node.factory.provider().unwrap().pipeline_unwind().unwrap();
             assert_eq!(recorded, None, "{damage}: an unwind was recorded");
-            assert_eq!(ForkMarkStore::get(&node.factory).unwrap(), None, "{damage}: a mark was set");
+            assert_eq!(
+                ForkMarkStore::get(&node.factory).unwrap(),
+                None,
+                "{damage}: a mark was set"
+            );
         }
     }
 
@@ -3606,7 +3600,8 @@ mod tests {
     /// A node with three canonical blocks, a chain `far` of eight handed over for its head, and
     /// the first five blocks of another chain written to the database but not run, as a
     /// sub-chunk of a run that crashed.
-    async fn a_node_with_an_interrupted_chunk_of_another_chain() -> (Node, Vec<SealedHeader>, Vec<SealedHeader>) {
+    async fn a_node_with_an_interrupted_chunk_of_another_chain(
+    ) -> (Node, Vec<SealedHeader>, Vec<SealedHeader>) {
         let canonical = valid_chain(None, 3, STEADY_BLOCK_TIME, 0);
         let far = valid_chain(canonical.last(), 8, STEADY_BLOCK_TIME, 0);
         let other = valid_chain(canonical.last(), 5, STEADY_BLOCK_TIME, 4);
@@ -3970,7 +3965,8 @@ mod tests {
         assert_eq!(pair(RequiredBlocks::none()).0.chunk_tip(), None);
     }
 
-    // ---- a body nobody serves: the watchdog of `run_watched` -------------------------------------
+    // ---- a body nobody serves: the watchdog of `run_watched`
+    // -------------------------------------
 
     /// A stall time short enough for a test and far longer than a pass over a few empty blocks.
     const TEST_STALL: Duration = Duration::from_millis(300);

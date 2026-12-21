@@ -194,10 +194,8 @@ impl<C: CanonicalChain> Filters<C> {
         if from > to {
             return Ok(Value::Array(Vec::new()));
         }
-        filter.block_option = FilterBlockOption::Range {
-            from_block: Some(from.into()),
-            to_block: Some(to.into()),
-        };
+        filter.block_option =
+            FilterBlockOption::Range { from_block: Some(from.into()), to_block: Some(to.into()) };
         let logs = forward(&self.reth, "eth_getLogs", rpc_params![filter]).await?;
         let mut logs: Vec<Log> = serde_json::from_value(logs).map_err(internal)?;
         logs.retain(|log| {

@@ -124,7 +124,8 @@ where
                 view.best_known().filter(|_| view.target.is_some() || view.walk.is_some())
             };
             let head = provider.best_block_number().map_err(internal)?;
-            let Some(best) = best.filter(|best| *best > head.saturating_add(SYNCED_DISTANCE)) else {
+            let Some(best) = best.filter(|best| *best > head.saturating_add(SYNCED_DISTANCE))
+            else {
                 return Ok(Value::Bool(false));
             };
             let mut answer = forward(reth, "eth_syncing", ArrayParams::new()).await?;

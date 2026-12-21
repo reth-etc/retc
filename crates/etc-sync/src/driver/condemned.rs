@@ -102,8 +102,8 @@ impl Condemned {
     /// Records `block` when the engine's `error` is a verdict on the block itself: neither a
     /// transient one nor the one every descendant of a rejected block gets.
     pub(super) fn record(&self, block: BlockNumHash, error: &str) {
-        if is_transient_validation_error(error)
-            || error == PayloadValidationError::LinksToRejectedPayload.to_string()
+        if is_transient_validation_error(error) ||
+            error == PayloadValidationError::LinksToRejectedPayload.to_string()
         {
             return;
         }
