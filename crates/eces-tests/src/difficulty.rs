@@ -1,6 +1,6 @@
-//! The difficulty tests, against Retc's difficulty formula. A vector's network is the fork active at
-//! its block on Ethereum Classic mainnet, and it runs with the mainnet schedule, as the difficulty
-//! bomb counts from absolute block numbers.
+//! The difficulty tests, against Retc's difficulty formula. A vector's network is the fork active
+//! at its block on Ethereum Classic mainnet, and it runs with the mainnet schedule, as the
+//! difficulty bomb counts from absolute block numbers.
 
 use crate::{in_directory, Fork, Format, Outcome};
 use alloy_consensus::{Header, EMPTY_OMMER_ROOT_HASH};

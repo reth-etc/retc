@@ -41,10 +41,7 @@ where
 
 impl<P> ChainIndex for NodeChain<P>
 where
-    P: DatabaseProviderFactory
-        + HeaderProvider<Header = Header>
-        + BlockHashReader
-        + BlockNumReader,
+    P: DatabaseProviderFactory + HeaderProvider<Header = Header> + BlockHashReader + BlockNumReader,
 {
     fn is_indexed(&self, hash: B256) -> ProviderResult<bool> {
         Ok(self.tds.header_td(hash)?.is_some())

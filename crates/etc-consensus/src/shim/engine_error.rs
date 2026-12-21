@@ -11,9 +11,10 @@ use crate::EtcConsensusError;
 use reth_consensus::ConsensusError;
 
 /// Whether `message` is the validation error an engine answered `INVALID` with for a transient
-/// consensus error (a timestamp in the future, or [`EtcConsensusError::UncleAncestorsUnavailable`]).
-/// The check rebuilds the error from the message and compares `Display`s; a changed `Display`
-/// makes it `false` (final for the caller) and the pinning tests fail.
+/// consensus error (a timestamp in the future, or
+/// [`EtcConsensusError::UncleAncestorsUnavailable`]). The check rebuilds the error from the message
+/// and compares `Display`s; a changed `Display` makes it `false` (final for the caller) and the
+/// pinning tests fail.
 pub fn is_transient_validation_error(message: &str) -> bool {
     rebuild_transient(message).is_some_and(|rebuilt| rebuilt == message)
 }

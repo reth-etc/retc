@@ -16,8 +16,9 @@ use alloy_consensus::{
     Transaction as _, TxReceipt,
 };
 use alloy_eips::merge::ALLOWED_FUTURE_BLOCK_TIME_SECONDS;
-use alloy_primitives::{Address, B256, Bloom, U256};
+use alloy_primitives::{Address, Bloom, B256, U256};
 use etc_chainspec::{EtcHardfork, EtcHardforks};
+use parking_lot::Mutex;
 use reth_chainspec::EthChainSpec;
 use reth_consensus::{
     Consensus, ConsensusError, FullConsensus, HeaderConsensusError, HeaderValidator,
@@ -32,8 +33,6 @@ use reth_ethereum_consensus::validate_block_post_execution;
 use reth_ethereum_primitives::{Block, BlockBody, EthPrimitives, Receipt};
 use reth_execution_types::BlockExecutionResult;
 use reth_primitives_traits::{GotExpected, RecoveredBlock, SealedBlock, SealedHeader};
-use tracing::{debug, warn};
-use parking_lot::Mutex;
 use std::{
     collections::VecDeque,
     fmt::Debug,
@@ -43,6 +42,7 @@ use std::{
     },
     time::{SystemTime, UNIX_EPOCH},
 };
+use tracing::{debug, warn};
 
 /// Number of epoch caches [`EtcConsensus`] keeps in memory by default.
 pub const DEFAULT_EPOCH_CACHES: usize = 3;
@@ -377,14 +377,22 @@ pub fn header_range_error(
     }
     impl HeaderValidator<Header> for Failing {
         fn validate_header(&self, _: &SealedHeader<Header>) -> Result<(), ConsensusError> {
-            if self.in_link { Ok(()) } else { Err(self.err.clone()) }
+            if self.in_link {
+                Ok(())
+            } else {
+                Err(self.err.clone())
+            }
         }
         fn validate_header_against_parent(
             &self,
             _: &SealedHeader<Header>,
             _: &SealedHeader<Header>,
         ) -> Result<(), ConsensusError> {
-            if self.in_link { Err(self.err.clone()) } else { Ok(()) }
+            if self.in_link {
+                Err(self.err.clone())
+            } else {
+                Ok(())
+            }
         }
     }
     let failing = Failing { err, in_link: parent.is_some() };
@@ -618,8 +626,9 @@ where
             if let Some((hash, chain_id)) =
                 txs.filter(|tx| tx.is_legacy()).find_map(|tx| Some((*tx.tx_hash(), tx.chain_id()?)))
             {
-                return Err(EtcConsensusError::ProtectedTransactionBeforeDieHard { hash, chain_id }
-                    .into());
+                return Err(
+                    EtcConsensusError::ProtectedTransactionBeforeDieHard { hash, chain_id }.into()
+                );
             }
         }
         // Every transaction type, as the reference checks it in sender recovery. The pipeline
@@ -843,17 +852,17 @@ mod tests {
         SignableTransaction, TxLegacy, EMPTY_ROOT_HASH,
     };
     use alloy_primitives::{address, b256, hex, Bytes, Signature, B64};
-    use reth_ethereum_primitives::TransactionSigned;
     use etc_chainspec::{EtcChainSpec, CLASSIC};
-    use std::assert_matches;
-    use std::collections::HashMap;
+    use reth_ethereum_primitives::TransactionSigned;
+    use std::{assert_matches, collections::HashMap};
 
     /// Classic's rules with the required blocks of its chain spec. `EtcConsensus::new` reads
     /// `RETC_NO_CHECKPOINT`, so it is built under the lock of the tests that set the variable
     /// (`crate::required::tests::TEST_ENV`): none of them shows a disabled checkpoint to another.
     fn consensus() -> EtcConsensus<EtcChainSpec> {
-        let _env =
-            crate::required::tests::TEST_ENV.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _env = crate::required::tests::TEST_ENV
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         EtcConsensus::new(CLASSIC.clone())
             .with_seal_policy(SealCheckPolicy::Sampled { interval: u64::MAX, full_from: u64::MAX })
     }
@@ -1964,7 +1973,6 @@ mod tests {
         assert!(some > 16 && two > 4, "non-empty {some}, full {two}");
     }
 
-
     /// The errors `is_transient_error` reports as transient, with the message the engine answers
     /// `INVALID` with for each (the `Display` of the error, see
     /// [`is_transient_validation_error`]), and the literal text each message has today.
@@ -2028,9 +2036,8 @@ mod tests {
             assert!(!Consensus::<Block>::is_transient_error(&consensus, &error), "{error}");
             assert!(!is_transient_validation_error(&error.to_string()), "{error}");
         }
-        let unavailable = format!(
-            "ancestor {missing} needed for the uncles of block {block} is unavailable"
-        );
+        let unavailable =
+            format!("ancestor {missing} needed for the uncles of block {block} is unavailable");
         for message in [
             String::new(),
             "bad block".to_string(),
@@ -2128,13 +2135,13 @@ mod tests {
             consensus.validate_header(&chain[5]).unwrap();
             let err = consensus.validate_header(&sibling).unwrap_err();
             assert_matches!(
-                    etc_error(&err),
-                    EtcConsensusError::RequiredBlockHashMismatch { number, expected, got }
-                        if *number == chain[4].number
-                            && *expected == chain[4].hash()
-                            && *got == sibling.hash(),
-                    "{source:?}",
-                );
+                etc_error(&err),
+                EtcConsensusError::RequiredBlockHashMismatch { number, expected, got }
+                    if *number == chain[4].number
+                        && *expected == chain[4].hash()
+                        && *got == sibling.hash(),
+                "{source:?}",
+            );
             assert_eq!(
                 err.to_string(),
                 format!(
@@ -2219,10 +2226,10 @@ mod tests {
             let err =
                 consensus.validate_header(&SealedHeader::seal_slow(uncle.clone())).unwrap_err();
             assert_matches!(
-                    etc_error(&err),
-                    EtcConsensusError::RequiredBlockHashMismatch { number: 9, .. },
-                    "{source:?}",
-                );
+                etc_error(&err),
+                EtcConsensusError::RequiredBlockHashMismatch { number: 9, .. },
+                "{source:?}",
+            );
         }
     }
 
@@ -2238,9 +2245,8 @@ mod tests {
             let consensus = required_by(source, chain[4].number, chain[4].hash());
 
             consensus.validate_header_range(&chain[2..6]).unwrap();
-            let err = consensus
-                .validate_header_range(&[chain[3].clone(), sibling.clone()])
-                .unwrap_err();
+            let err =
+                consensus.validate_header_range(&[chain[3].clone(), sibling.clone()]).unwrap_err();
             let message = err.to_string();
             assert!(message.contains("must have hash"), "{source:?}: {message}");
             assert!(message.contains(&format!("{}", sibling.hash())), "{source:?}: {message}");
@@ -2281,8 +2287,9 @@ mod tests {
         // `EtcConsensus::new` (the offline commands, `retc import`, `retc stage`) requires the
         // chain spec's pins and its built-in checkpoint, the checkpoint unless
         // `RETC_NO_CHECKPOINT` disables it; no operator block can reach it.
-        let _env =
-            crate::required::tests::TEST_ENV.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _env = crate::required::tests::TEST_ENV
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // SAFETY: serialised with every other reader of the variable in this crate's tests.
         unsafe { std::env::remove_var(crate::required::NO_CHECKPOINT_ENV) };
         for spec in [CLASSIC.clone(), etc_chainspec::MORDOR.clone()] {
@@ -2316,7 +2323,8 @@ mod tests {
             );
             // A header at a rung of the ladder with another hash is refused the same way, at the
             // lowest and at the highest rung.
-            for rung in [spec.params.checkpoint_ladder.first(), spec.params.checkpoint_ladder.last()]
+            for rung in
+                [spec.params.checkpoint_ladder.first(), spec.params.checkpoint_ladder.last()]
             {
                 let (rung, required_hash) = *rung.unwrap();
                 let header = SealedHeader::seal_slow(Header {

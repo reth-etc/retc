@@ -10,9 +10,7 @@
 
 use alloy_consensus::Header;
 use alloy_primitives::{Address, Bytes, B256, U256};
-use etc_chainspec::{
-    EtcChainSpec, EtcHardfork, EtcHardforks, CLASSIC_CHAIN_ID, MORDOR_CHAIN_ID,
-};
+use etc_chainspec::{EtcChainSpec, EtcHardfork, EtcHardforks, CLASSIC_CHAIN_ID, MORDOR_CHAIN_ID};
 use etc_consensus::{AncestorLookup, EtcConsensus, RequiredBlocks, SealCheckPolicy};
 use etc_cpu_miner::{CpuMiner, CpuMinerArgs};
 use etc_engine::{EtcPayloadTypes, EtcPayloadValidatorBuilder};
@@ -26,7 +24,7 @@ use etc_mining::{
 use etc_network::{EtcNetwork, EtcNetworkPrimitives, PowNetworks};
 use jsonrpsee::types::{error::INTERNAL_ERROR_CODE, ErrorObjectOwned};
 use launch::DriverLinks;
-use reth_ethereum_primitives::EthPrimitives;
+use reth_ethereum_primitives::{Block, EthPrimitives};
 use reth_network::NetworkHandle;
 use reth_node_api::{FullNodeComponents, FullNodeTypes, NodeTypes};
 use reth_node_builder::{
@@ -38,21 +36,17 @@ use reth_node_builder::{
     BuilderContext, Node, NodeAdapter,
 };
 use reth_node_core::{cli::config::RethTransactionPoolConfig, version::version_metadata};
-use reth_ethereum_primitives::Block;
 use reth_primitives_traits::{RecoveredBlock, SealedHeader};
+use reth_provider::{BlockReader, EthStorage};
 use reth_rpc_convert::RpcConvert;
 use reth_rpc_eth_api::EthApiTypes;
 use reth_rpc_server_types::RethRpcModule;
-use reth_provider::{BlockReader, EthStorage};
 #[cfg(any(test, feature = "test-utils"))]
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex, PoisonError,
 };
-use std::{
-    sync::Arc,
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 use tracing::{error, warn};
 
 /// Gas limit that mined blocks vote toward on classic and mordor when none is given.
@@ -72,6 +66,7 @@ pub use cli::{
     command, import_checked, parse_cli, pruning_defaults, try_parse_cli_from, unsupported_flag,
     EtcCli, EtcCommands, ABOUT,
 };
+pub use filter::{filter_module, CanonicalChain, FILTER_METHODS};
 pub use gas_price::{gas_price_module, gas_price_module_with, oracle_default};
 pub use launch::{
     compose, create_tables, launch, offline_components, BackfillStart, DriverStart, EtcLaunch,
@@ -81,15 +76,13 @@ pub use log::{
     chain_name, client_version, seal_checks, startup_lines, stdout_filter_for,
     DEFAULT_STDOUT_FILTER,
 };
-pub use filter::{filter_module, CanonicalChain, FILTER_METHODS};
 pub use rpc::{
     block_by_hash_module, correct_chain_config, net_version_module, syncing_module, EtcEthApi,
     EtcEthApiBuilder, EtcHeaderConverter, EtcRpcConverter,
 };
 pub use shim::pool_builder::EtcPoolBuilder;
 pub use version::{
-    client_version_of, init_identity, retc_version_metadata, BuildInfo, CLIENT_NAME,
-    DISPLAY_NAME,
+    client_version_of, init_identity, retc_version_metadata, BuildInfo, CLIENT_NAME, DISPLAY_NAME,
 };
 
 /// Extra `retc node` arguments.
@@ -447,7 +440,8 @@ where
             // The mining methods over Reth's stubs: in `eth` always, `miner_setGasPrice` with
             // `miner`.
             let rpc = handle.rpc(node.pool().clone(), local_transactions);
-            ctx.modules.add_or_replace_if_module_configured(RethRpcModule::Eth, rpc.eth_module())?;
+            ctx.modules
+                .add_or_replace_if_module_configured(RethRpcModule::Eth, rpc.eth_module())?;
             ctx.modules
                 .add_or_replace_if_module_configured(RethRpcModule::Miner, rpc.miner_module())?;
 
@@ -508,8 +502,7 @@ fn spawn_cpu_miner(
     handle: &MiningHandle,
     store: Option<DatasetStore>,
     executor: &reth_tasks::TaskExecutor,
-    #[cfg(any(test, feature = "test-utils"))]
-    running: Arc<AtomicBool>,
+    #[cfg(any(test, feature = "test-utils"))] running: Arc<AtomicBool>,
 ) {
     let threads = args.cpu_miner_threads();
     let Some(store) = store.filter(|_| threads > 0) else { return };
@@ -705,10 +698,10 @@ impl Default for EtcNode {
 mod tests {
     use super::*;
     use alloy_consensus::{proofs::calculate_ommers_root, EMPTY_ROOT_HASH};
+    use alloy_eips::BlockNumHash;
     use alloy_primitives::U256;
     use clap::Parser;
     use etc_chainspec::MORDOR;
-    use alloy_eips::BlockNumHash;
     use etc_consensus::{
         test_utils::{test_consensus, valid_chain, STEADY_BLOCK_TIME},
         uncles::UncleError,
@@ -722,8 +715,7 @@ mod tests {
     use reth_execution_types::BlockExecutionResult;
     use reth_primitives_traits::{RecoveredBlock, SealedBlock};
     use reth_transaction_pool::{PoolTransaction, TransactionPool};
-    use std::assert_matches;
-    use std::slice;
+    use std::{assert_matches, slice};
 
     #[derive(Debug, Parser)]
     struct Cmd {
@@ -788,8 +780,12 @@ mod tests {
 
         // With `full_from`, including block 0, it is accepted.
         for full_from in ["0", "19000000"] {
-            let args =
-                parse(&["--etc.seal-check-interval", "100", "--etc.seal-check-full-from", full_from]);
+            let args = parse(&[
+                "--etc.seal-check-interval",
+                "100",
+                "--etc.seal-check-full-from",
+                full_from,
+            ]);
             assert!(args.validate().is_ok());
         }
     }
@@ -1034,7 +1030,8 @@ mod tests {
         use reth_node_core::args::RpcServerArgs;
 
         reth_tracing::init_test_tracing();
-        let mut genesis = Genesis::default().with_gas_limit(8_000_000).with_timestamp(1_700_000_000);
+        let mut genesis =
+            Genesis::default().with_gas_limit(8_000_000).with_timestamp(1_700_000_000);
         genesis.config.chain_id = 61_000;
         let forks = EtcForkBlocks { homestead: Some(0), ..Default::default() };
         let params = EtcParams { network_id: 61_001, ..Default::default() };
@@ -1072,8 +1069,8 @@ mod tests {
         use reth_e2e_test_utils::{wallet::test_signer, E2ETestSetupBuilder, NodeHelperType};
         use reth_ethereum_primitives::PooledTransactionVariant;
         use reth_node_core::{args::RpcServerArgs, node_config::NodeConfig};
-        use reth_rpc_server_types::RpcModuleSelection;
         use reth_primitives_traits::SignedTransaction;
+        use reth_rpc_server_types::RpcModuleSelection;
         use reth_transaction_pool::{
             error::{InvalidPoolTransactionError, PoolErrorKind},
             EthPooledTransaction,
@@ -1118,13 +1115,12 @@ mod tests {
             // Built once from the configuration the node gets, as `launch` builds it.
             let gas_limit = modify(NodeConfig::new(chain())).builder.gas_limit;
             let mining = args.mining_config(gas_limit, CHAIN_ID)?;
-            let EtcLaunch { node, driver, backfill } =
-                compose(
-                    args,
-                    mining,
-                    RequiredBlocks::none(),
-                    Wiring::Alone { trusted: RequiredBlocks::none() },
-                );
+            let EtcLaunch { node, driver, backfill } = compose(
+                args,
+                mining,
+                RequiredBlocks::none(),
+                Wiring::Alone { trusted: RequiredBlocks::none() },
+            );
             let (driver, backfill) = (Mutex::new(Some(driver)), Mutex::new(Some(backfill)));
             let etc_node = node.clone();
             let (test_node, _wallet) = E2ETestSetupBuilder::<EtcNode>::new(1, chain())
@@ -1169,13 +1165,12 @@ mod tests {
             method: &'static str,
             params: Value,
         ) -> Result<Value, (i64, String)> {
-            node.rpc_provider()
-                .raw_request::<_, Value>(method.into(), params)
-                .await
-                .map_err(|err| {
+            node.rpc_provider().raw_request::<_, Value>(method.into(), params).await.map_err(
+                |err| {
                     let resp = err.as_error_resp().unwrap_or_else(|| panic!("{method}: {err}"));
                     (resp.code, resp.message.to_string())
-                })
+                },
+            )
         }
 
         /// Waits for the template service to publish a template.

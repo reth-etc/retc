@@ -27,7 +27,11 @@ pub const DEFAULT_STDOUT_FILTER: &str = "reth_node_events::node=warn,sync::stage
 /// The stdout filter to use: what the operator gave, else Retc's default for `node`, else what
 /// Reth parsed (its own default) for any other command.
 pub fn stdout_filter_for(is_node: bool, given: bool, parsed: &str) -> String {
-    if given || !is_node { parsed.to_owned() } else { DEFAULT_STDOUT_FILTER.to_owned() }
+    if given || !is_node {
+        parsed.to_owned()
+    } else {
+        DEFAULT_STDOUT_FILTER.to_owned()
+    }
 }
 
 /// Retc's version and the Reth it is built on, as one string: `Retc 0.1.0-c960ab3 (Reth
@@ -41,13 +45,16 @@ pub fn client_version() -> String {
 /// force, so none is checked at or below it.
 pub fn seal_checks(args: &EtcArgs, trusted: bool) -> String {
     let checks = match args.seal_check_full_from {
-        Some(from) if args.seal_check_interval > 1 => format!(
-            "one in {} below #{from}, every one from it",
-            args.seal_check_interval
-        ),
+        Some(from) if args.seal_check_interval > 1 => {
+            format!("one in {} below #{from}, every one from it", args.seal_check_interval)
+        }
         _ => "every seal".to_owned(),
     };
-    if trusted { format!("{checks}, none at or below the checkpoint") } else { checks }
+    if trusted {
+        format!("{checks}, none at or below the checkpoint")
+    } else {
+        checks
+    }
 }
 
 /// The name of a chain: Ethereum Classic and Mordor by their ids, `chain <id>` for any other (a
@@ -77,11 +84,7 @@ pub fn startup_lines(
             chain_name(spec),
             spec.chain().id(),
         ),
-        format!(
-            "Datadir {} | seal checks: {}",
-            datadir.display(),
-            seal_checks(args, trusted)
-        ),
+        format!("Datadir {} | seal checks: {}", datadir.display(), seal_checks(args, trusted)),
     ]
 }
 

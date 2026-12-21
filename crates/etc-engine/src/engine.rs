@@ -7,8 +7,8 @@
 use reth_engine_primitives::{TreeConfig, MAX_BACKFILL_RUN_THRESHOLD};
 
 /// The engine's backfill run threshold, in blocks. Retc sets it (`engine_tree_config`) whatever
-/// the operator passes (`retc node` refuses `--engine.backfill-threshold`): it is Reth's maximum ([`MAX_BACKFILL_RUN_THRESHOLD`], the clamp) and the
-/// driver's near-head limit (`MAX_ANCESTORS`).
+/// the operator passes (`retc node` refuses `--engine.backfill-threshold`): it is Reth's maximum
+/// ([`MAX_BACKFILL_RUN_THRESHOLD`], the clamp) and the driver's near-head limit (`MAX_ANCESTORS`).
 pub const BACKFILL_THRESHOLD: u64 = MAX_BACKFILL_RUN_THRESHOLD;
 
 /// The newest canonical blocks the tree keeps in memory, like the reference client's 128 states.

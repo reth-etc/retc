@@ -14,9 +14,11 @@
 //!
 //! Design: `docs/architecture/sync.md`.
 
-use crate::link::{DriverEnd, LocalChain, Verdict, CHUNK, MAX_FORK_DEPTH};
-use crate::local::{LocalInput, LocalOutcome};
-use crate::report::{self, SyncViewTx};
+use crate::{
+    link::{DriverEnd, LocalChain, Verdict, CHUNK, MAX_FORK_DEPTH},
+    local::{LocalInput, LocalOutcome},
+    report::{self, SyncViewTx},
+};
 use alloy_consensus::Header;
 use alloy_primitives::{B256, U256};
 use alloy_rpc_types_engine::{ForkchoiceState, PayloadStatusEnum};
@@ -52,9 +54,11 @@ use std::{
 };
 use tokio::{
     sync::{
-        broadcast::{self, error::{RecvError, TryRecvError}},
-        mpsc,
-        oneshot,
+        broadcast::{
+            self,
+            error::{RecvError, TryRecvError},
+        },
+        mpsc, oneshot,
     },
     time::{Instant, Interval, MissedTickBehavior},
 };
@@ -230,8 +234,8 @@ where
         let mut events = node.add_ons_handle.engine_events.new_listener();
         node.task_executor.spawn_task(async move {
             while let Some(event) = events.next().await {
-                if let ConsensusEngineEvent::CanonicalBlockAdded(block, _)
-                | ConsensusEngineEvent::ForkBlockAdded(block, _) = event
+                if let ConsensusEngineEvent::CanonicalBlockAdded(block, _) |
+                ConsensusEngineEvent::ForkBlockAdded(block, _) = event
                 {
                     recent.insert(block.recovered_block);
                 }
@@ -443,8 +447,8 @@ where
 
     /// Counts what became of a block from `origin` when it is the node's own.
     fn record_local(&self, origin: Origin, outcome: LocalOutcome) {
-        if origin == Origin::Local
-            && let Some(local) = &self.local
+        if origin == Origin::Local &&
+            let Some(local) = &self.local
         {
             local.record(outcome);
         }
@@ -584,8 +588,8 @@ where
         self.retry_future().await;
         self.reconsider_deferred().await;
         self.retry_postponed().await;
-        if self.last_forkchoice.elapsed() >= KEEPALIVE
-            && let Ok(head) = self.local_head()
+        if self.last_forkchoice.elapsed() >= KEEPALIVE &&
+            let Ok(head) = self.local_head()
         {
             self.send_forkchoice(head.hash()).await;
         }
@@ -684,7 +688,11 @@ where
     for block in required.up_to(head) {
         match provider.block_hash(block.number)? {
             Some(hash) if hash != block.hash => {
-                found.push(LocalMismatch { number: block.number, required: block.hash, found: hash });
+                found.push(LocalMismatch {
+                    number: block.number,
+                    required: block.hash,
+                    found: hash,
+                });
             }
             _ => {}
         }
@@ -848,12 +856,30 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::link::{is_far, unix_now, Chunk, VerdictKind};
+    use super::{
+        catch_up::{
+            Descent, Proof, ResolveOutcome, Resolved, Resolver, SyncRequest, SyncTarget, Weighing,
+            DEEP_WALK_COOLDOWN, STALLED_COOLDOWN, SYNC_TARGET_STALL, UNAVAILABLE_COOLDOWN,
+            UNWIND_REFUSED_COOLDOWN, WALK_MIN_RATE, WALK_RATE_WINDOW, WALK_STALL,
+        },
+        chain::{AimedHeaders, Far, ProbeFault, Unpenalised},
+        condemned::Walk,
+        live::{
+            window_contains, FetchOutcome, InvalidBlock, RejectReason, WindowRules,
+            INVALID_CAPACITY, MAX_ANCESTORS, MAX_DEFERRED_ATTEMPTS, MAX_POSTPONED_PER_PEER,
+            MAX_POSTPONE_RETRIES,
+        },
+        peers::{
+            check_required_blocks, CheckFault, Checked, FetchKind, Fetched, PeerChecks,
+            PeerCooldowns, PeerHead, CHECK_QUICK_TRIES, CHECK_RETRY, CHECK_SLOW_RETRY,
+            CHECK_TIMEOUT, MAX_ANCESTOR_FETCHES, PEER_COOLDOWN, PEER_COOLDOWN_CAPACITY,
+        },
+        *,
+    };
+    use crate::link::{is_far, unix_now, Chunk, VerdictKind, FORK_VERIFY_DEPTH};
     use alloy_consensus::BlockHeader;
     use alloy_eips::BlockNumHash;
-    use alloy_primitives::map::B256Set;
-    use alloy_primitives::U128;
+    use alloy_primitives::{map::B256Set, U128};
     use etc_consensus::uncles::MAX_UNCLE_DEPTH;
     use reth_consensus::ConsensusError;
     use reth_network::{
@@ -867,23 +893,6 @@ mod tests {
         priority::Priority,
     };
     use tokio::time::timeout;
-    use super::catch_up::{
-        Descent, Proof, ResolveOutcome, Resolved, Resolver, SyncRequest, SyncTarget,
-        Weighing, DEEP_WALK_COOLDOWN, STALLED_COOLDOWN, SYNC_TARGET_STALL, UNAVAILABLE_COOLDOWN,
-        UNWIND_REFUSED_COOLDOWN, WALK_MIN_RATE, WALK_RATE_WINDOW, WALK_STALL,
-    };
-    use crate::link::FORK_VERIFY_DEPTH;
-    use super::chain::{AimedHeaders, Far, ProbeFault, Unpenalised};
-    use super::condemned::Walk;
-    use super::live::{
-        window_contains, FetchOutcome, InvalidBlock, RejectReason, WindowRules, INVALID_CAPACITY,
-        MAX_ANCESTORS, MAX_DEFERRED_ATTEMPTS, MAX_POSTPONED_PER_PEER, MAX_POSTPONE_RETRIES,
-    };
-    use super::peers::{
-        check_required_blocks, CheckFault, Checked, FetchKind, Fetched, PeerChecks, PeerCooldowns,
-        PeerHead, CHECK_QUICK_TRIES, CHECK_RETRY, CHECK_SLOW_RETRY, CHECK_TIMEOUT,
-        MAX_ANCESTOR_FETCHES, PEER_COOLDOWN, PEER_COOLDOWN_CAPACITY,
-    };
     // The comparison of a chunk's tip with the other claimants (`super::rivals`), over a harness
     // of its own (`driver/tests/rivals.rs`).
     mod rivals;
@@ -892,36 +901,33 @@ mod tests {
         test_utils::{total_difficulty, FAST_BLOCK_TIME},
     };
     use alloy_consensus::{proofs::calculate_ommers_root, EMPTY_OMMER_ROOT_HASH, EMPTY_ROOT_HASH};
-    use alloy_primitives::Address;
     use alloy_eips::BlockHashOrNumber;
+    use alloy_primitives::Address;
     use alloy_rpc_types_engine::PayloadStatus;
     use etc_consensus::{
         difficulty::{calculate_difficulty, DifficultyParams},
+        test_utils::{test_consensus, valid_chain, Source, SOURCES, STEADY_BLOCK_TIME},
         AncestorLookup, EtcConsensusError, SealCheckPolicy,
     };
-    use etc_consensus::test_utils::{
-        test_consensus, valid_chain, Source, SOURCES, STEADY_BLOCK_TIME,
-    };
     use etc_engine::test_utils::{insert_canonical, test_store, TestFactory, TestStore};
+    use futures::{future::BoxFuture, FutureExt};
     use reth_engine_primitives::{BeaconEngineMessage, OnForkChoiceUpdated};
     use reth_ethereum_primitives::BlockBody;
-    use reth_network::import::BlockImportOutcome;
-    use reth_network::types::{Capabilities, EthVersion, NewBlockHashes, UnifiedStatus};
+    use reth_network::{
+        import::BlockImportOutcome,
+        types::{Capabilities, EthVersion, NewBlockHashes, UnifiedStatus},
+    };
     use reth_network_api::events::SessionInfo;
     use reth_network_p2p::{
-        bodies::client::BodiesClient,
-        error::RequestError,
-        headers::client::HeadersFut,
+        bodies::client::BodiesClient, error::RequestError, headers::client::HeadersFut,
         test_utils::TestFullBlockClient,
     };
     use reth_network_peers::{PeerId, WithPeerId};
     use reth_provider::StageCheckpointWriter;
     use reth_stages_api::PipelineTarget;
     use reth_stages_types::StageCheckpoint;
-    use futures::{future::BoxFuture, FutureExt};
-    use std::assert_matches;
     use std::{
-        fmt,
+        assert_matches, fmt,
         ops::RangeInclusive,
         slice,
         sync::{
@@ -1108,8 +1114,8 @@ mod tests {
             request: HeadersRequest,
             priority: Priority,
         ) -> Self::Output {
-            if let BlockHashOrNumber::Hash(hash) = request.start
-                && self.withheld.contains(&hash)
+            if let BlockHashOrNumber::Hash(hash) = request.start &&
+                self.withheld.contains(&hash)
             {
                 return futures::future::ready(Ok(WithPeerId::new(PeerId::random(), vec![])));
             }
@@ -1162,8 +1168,8 @@ mod tests {
             request: HeadersRequest,
             priority: Priority,
         ) -> Self::Output {
-            if let BlockHashOrNumber::Hash(hash) = request.start
-                && self.stalled.contains(&hash)
+            if let BlockHashOrNumber::Hash(hash) = request.start &&
+                self.stalled.contains(&hash)
             {
                 return Box::pin(futures::future::pending());
             }
@@ -1424,9 +1430,10 @@ mod tests {
         }
     }
 
-    /// Any headers client, counting the peers it is asked to penalise. The walk of [`chain::collect`]
-    /// hands its downloader an [`Unpenalised`] client, so what the downloader reports is counted
-    /// here only when that wrapper is missing: the counter is what shows it is there.
+    /// Any headers client, counting the peers it is asked to penalise. The walk of
+    /// [`chain::collect`] hands its downloader an [`Unpenalised`] client, so what the
+    /// downloader reports is counted here only when that wrapper is missing: the counter is
+    /// what shows it is there.
     #[derive(Clone, Debug)]
     struct Counted<C> {
         client: C,
@@ -1499,8 +1506,8 @@ mod tests {
             request: HeadersRequest,
             priority: Priority,
         ) -> Self::Output {
-            if matches!(request.start, BlockHashOrNumber::Number(_))
-                && !self.misled.swap(true, Ordering::SeqCst)
+            if matches!(request.start, BlockHashOrNumber::Number(_)) &&
+                !self.misled.swap(true, Ordering::SeqCst)
             {
                 let wrong = self.wrong.clone();
                 return Box::pin(async move {
@@ -1673,7 +1680,7 @@ mod tests {
                 let named = recorded.lock().unwrap().forkchoices.clone();
                 let cooling = (
                     driver.sync.unavailable().contains_key(&tip.hash()),
-                    driver.peer_state.is_peer_cooling(&peer)
+                    driver.peer_state.is_peer_cooling(&peer),
                 );
                 (named, cooling, client.lowest_requested())
             }
@@ -1686,8 +1693,7 @@ mod tests {
         let with_canonical = |headers: &[SealedHeader]| -> Vec<SealedHeader> {
             canonical.iter().chain(headers).cloned().collect()
         };
-        let (named, cooling, lowest) =
-            run(tip.clone(), U256::MAX, with_canonical(&far)).await;
+        let (named, cooling, lowest) = run(tip.clone(), U256::MAX, with_canonical(&far)).await;
         assert!(named.is_empty(), "an absurd claim was followed");
         assert_eq!(cooling, (true, true));
         assert!(lowest.is_some(), "no walk was made for the absurd claim");
@@ -1949,14 +1955,12 @@ mod tests {
             EtcConsensus::with_required(etc_chainspec::MORDOR.clone(), RequiredBlocks::none())
                 .with_seal_policy(SealCheckPolicy::Full),
         );
-        let hashes = || {
-            EtcBlockAnnouncement::Hashes {
-                peer: PeerId::random(),
-                hashes: NewBlockHashes(vec![BlockHashNumber {
-                    hash: next.hash(),
-                    number: next.number,
-                }]),
-            }
+        let hashes = || EtcBlockAnnouncement::Hashes {
+            peer: PeerId::random(),
+            hashes: NewBlockHashes(vec![BlockHashNumber {
+                hash: next.hash(),
+                number: next.number,
+            }]),
         };
         // The fixture's seal is not valid: a seal-checking driver refuses it, one that does not
         // check seals holds it.
@@ -2095,11 +2099,7 @@ mod tests {
 
         // Its time has come, but the engine still answers `SYNCING` after a run.
         set_clock(&now, next.timestamp - 10);
-        recorded
-            .lock()
-            .unwrap()
-            .payload_answers
-            .insert(next.hash(), PayloadStatusEnum::Syncing);
+        recorded.lock().unwrap().payload_answers.insert(next.hash(), PayloadStatusEnum::Syncing);
         driver.on_tick().await;
         assert_eq!(recorded.lock().unwrap().payloads, [next.hash()]);
         assert_eq!(driver.live.future().len(), 1);
@@ -2401,8 +2401,7 @@ mod tests {
         let canonical = valid_chain(None, 10, STEADY_BLOCK_TIME, 0);
         let fork = valid_chain(Some(&canonical[5]), 20, FAST_BLOCK_TIME, 1);
         let tip = fork.last().unwrap();
-        let (mut driver, recorded, _client) =
-            far_driver(&canonical, &[&canonical[..=5], &fork], 3);
+        let (mut driver, recorded, _client) = far_driver(&canonical, &[&canonical[..=5], &fork], 3);
         recorded.lock().unwrap().syncing.insert(tip.hash());
         let fork_td = total_difficulty(&canonical[..=5]) + total_difficulty(&fork);
         assert!(fork_td > total_difficulty(&canonical));
@@ -2430,14 +2429,14 @@ mod tests {
 
     #[tokio::test]
     async fn the_sync_target_is_resent_after_the_peers_heads_move() {
-        // The fixture of `a_long_sync_names_only_the_head_and_resends_it_until_the_engine_answers_valid`.
+        // The fixture of
+        // `a_long_sync_names_only_the_head_and_resends_it_until_the_engine_answers_valid`.
         // Peers announce blocks during a long sync, so no candidate has the sync target's head any
         // more; the target must be sent again all the same, or `SYNC_TARGET_STALL` gives it up.
         let canonical = valid_chain(None, 10, STEADY_BLOCK_TIME, 0);
         let fork = valid_chain(Some(&canonical[5]), 20, FAST_BLOCK_TIME, 1);
         let tip = fork.last().unwrap();
-        let (mut driver, recorded, _client) =
-            far_driver(&canonical, &[&canonical[..=5], &fork], 3);
+        let (mut driver, recorded, _client) = far_driver(&canonical, &[&canonical[..=5], &fork], 3);
         recorded.lock().unwrap().syncing.insert(tip.hash());
         let fork_td = total_difficulty(&canonical[..=5]) + total_difficulty(&fork);
         let peer = PeerId::random();
@@ -2564,13 +2563,8 @@ mod tests {
         // the test client answers a request by hash with the first header of that number.
         let client = TestFullBlockClient::default();
         client.insert(uncle.clone(), BlockBody::default());
-        let (mut driver, recorded, _outcomes) = driver_over(
-            &canonical,
-            u64::MAX,
-            client,
-            B256Set::default(),
-            B256Set::default(),
-        );
+        let (mut driver, recorded, _outcomes) =
+            driver_over(&canonical, u64::MAX, client, B256Set::default(), B256Set::default());
 
         let peer = PeerId::random();
         driver.on_peer_event(session(peer, uncle, Some(head_td + U256::from(100)))).await;
@@ -2631,10 +2625,7 @@ mod tests {
             valid_chain(Some(&canonical[4]), 1, STEADY_BLOCK_TIME, 1).remove(0).unseal();
         header.difficulty *= U256::from(2);
         let forged = SealedHeader::seal_slow(header);
-        assert!(driver
-            .consensus
-            .validate_header_against_parent(&forged, &canonical[4])
-            .is_err());
+        assert!(driver.consensus.validate_header_against_parent(&forged, &canonical[4]).is_err());
         assert!(driver.td.header_td(canonical[4].hash()).unwrap().is_some());
         let peer = PeerId::random();
         let claimed = head_td + forged.difficulty;
@@ -2858,7 +2849,8 @@ mod tests {
         });
         let (holder, lagging, leader) = (PeerId::random(), PeerId::random(), PeerId::random());
         driver
-            .peer_state.peers_mut()
+            .peer_state
+            .peers_mut()
             .insert(lagging, PeerHead { td: target_td - U256::from(1), hash: stale.hash() });
 
         // The engine is still syncing to the target, so the driver keeps it.
@@ -2905,7 +2897,8 @@ mod tests {
             walk: None,
         });
         driver
-            .peer_state.peers_mut()
+            .peer_state
+            .peers_mut()
             .insert(leader, PeerHead { td: target_td + U256::from(1), hash: heavier.hash() });
         assert_eq!(
             driver.catch_up_target().unwrap().map(|(peer, head)| (peer, head.hash)),
@@ -3004,7 +2997,11 @@ mod tests {
 
         driver.on_tick().await;
 
-        assert_eq!(heads(&recorded), [tip.hash()], "a target that does not beat the local head was sent");
+        assert_eq!(
+            heads(&recorded),
+            [tip.hash()],
+            "a target that does not beat the local head was sent"
+        );
         assert_eq!(*driver.sync.sync_target(), None);
         assert_eq!(driver.link.chunk_tip(), None);
         assert!(driver.peer_state.peers().contains_key(&peer));
@@ -3013,9 +3010,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_target_is_not_resent_while_the_local_head_is_not_indexed_unless_it_was_reached() {
-        // Without the local head's total difficulty a non-canonical target cannot be held to beating
-        // it, so it is kept and not sent. A target that is the local chain's own block is sent all
-        // the same: it cannot make a lighter chain canonical, and the engine's answer ends the sync.
+        // Without the local head's total difficulty a non-canonical target cannot be held to
+        // beating it, so it is kept and not sent. A target that is the local chain's own
+        // block is sent all the same: it cannot make a lighter chain canonical, and the
+        // engine's answer ends the sync.
         let canonical = valid_chain(None, 5, STEADY_BLOCK_TIME, 0);
         let far = valid_chain(Some(&canonical[4]), 3, STEADY_BLOCK_TIME, 0);
         let (head, peer) = (far.last().unwrap(), PeerId::random());
@@ -3718,8 +3716,8 @@ mod tests {
         assert_eq!(driver.td.header_td(old.hash()).unwrap(), None);
 
         // A child of a block 10 below the head is still imported.
-        let near = valid_chain(Some(&canonical[canonical.len() - 11]), 1, STEADY_BLOCK_TIME, 2)
-            .remove(0);
+        let near =
+            valid_chain(Some(&canonical[canonical.len() - 11]), 1, STEADY_BLOCK_TIME, 2).remove(0);
         deliver(&mut driver, announce(peer, &near, head_td)).await;
         assert_eq!(recorded.lock().unwrap().payloads, [near.hash()]);
     }
@@ -3977,8 +3975,7 @@ mod tests {
         canonical: &[SealedHeader],
         count: usize,
     ) -> (Vec<SealedHeader>, U256) {
-        let mut extension =
-            valid_chain(canonical.last(), count, STEADY_BLOCK_TIME, 1);
+        let mut extension = valid_chain(canonical.last(), count, STEADY_BLOCK_TIME, 1);
         let mut header = extension.pop().unwrap().clone_header();
         header.extra_data = vec![0u8; 33].into();
         extension.push(SealedHeader::seal_slow(header));
@@ -4023,9 +4020,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_head_on_an_old_canonical_parent_with_a_forged_difficulty_is_never_named() {
-        // The peer's head builds on canonical block 3 of a 20-block chain, so it is not checked when
-        // fetched. Its parent's total difficulty is known, so no walk proves it, and its difficulty
-        // is the peer's word: the parent rules must catch it before it is added to the parent's.
+        // The peer's head builds on canonical block 3 of a 20-block chain, so it is not checked
+        // when fetched. Its parent's total difficulty is known, so no walk proves it, and
+        // its difficulty is the peer's word: the parent rules must catch it before it is
+        // added to the parent's.
         let canonical = valid_chain(None, 20, STEADY_BLOCK_TIME, 0);
         let honest = valid_chain(Some(&canonical[3]), 1, STEADY_BLOCK_TIME, 1).remove(0);
         assert_eq!(
@@ -4035,7 +4033,10 @@ mod tests {
         let mut forged = honest.clone_header();
         forged.difficulty = U256::from(1) << 200;
         let forged = SealedHeader::seal_slow(forged);
-        assert!(forged.difficulty > test_consensus().next_difficulty(canonical[3].header(), forged.timestamp));
+        assert!(
+            forged.difficulty >
+                test_consensus().next_difficulty(canonical[3].header(), forged.timestamp)
+        );
         assert!(forged.number < canonical[19].number - MAX_UNCLE_DEPTH, "the head is near");
         // The client serves the forged header only: it shares its number with canonical block 4,
         // which the test client would resolve first.
@@ -4053,8 +4054,8 @@ mod tests {
         assert!(!named(&recorded, slice::from_ref(&forged)));
         assert!(driver.live.invalid().contains(&forged.hash()));
         assert!(
-            driver.peer_state.is_peer_cooling(&peer)
-                || !driver.peer_state.peers().contains_key(&peer),
+            driver.peer_state.is_peer_cooling(&peer) ||
+                !driver.peer_state.peers().contains_key(&peer),
             "the peer was neither removed nor cooling"
         );
         assert_eq!(*driver.sync.sync_target(), None);
@@ -4311,9 +4312,7 @@ mod tests {
         max_depth: u64,
     ) -> Descent {
         match near_with(client, stores, target, max_depth, test_consensus()).await {
-            Far::Proven { td, attached_at, .. } => {
-                Descent::Proven(Proof { td, attached_at })
-            }
+            Far::Proven { td, attached_at, .. } => Descent::Proven(Proof { td, attached_at }),
             Far::Refused(reason) => Descent::Refused(reason),
             Far::TdUnknown | Far::LocalTdUnknown => Descent::Deferred("not indexed"),
             other => panic!("unexpected {other:?}"),
@@ -4422,9 +4421,7 @@ mod tests {
             for header in canonical[..=2].iter().chain(&fork) {
                 client.insert(header.clone(), BlockBody::default());
             }
-            let descent =
-                work_of(&client, &stores, fork.last().unwrap(), FORK_VERIFY_DEPTH)
-                    .await;
+            let descent = work_of(&client, &stores, fork.last().unwrap(), FORK_VERIFY_DEPTH).await;
             let expected = total_difficulty(&canonical[..=2]) + total_difficulty(&fork);
             let proof = Proof { td: expected, attached_at: 2 };
             assert_eq!(descent, Descent::Proven(proof), "{count} blocks");
@@ -4477,8 +4474,7 @@ mod tests {
         let chunk_base = crate::link::ChunkBase { number: 0, hash: canonical[0].hash(), td: base };
         for chunked in [false, true] {
             let client = TestFullBlockClient::default();
-            let (mut driver, recorded, _outcomes) =
-                driver(&canonical, &client, B256Set::default());
+            let (mut driver, recorded, _outcomes) = driver(&canonical, &client, B256Set::default());
             recorded.lock().unwrap().syncing.insert(tip.hash());
             let peer = PeerId::random();
             driver.peer_state.peers_mut().insert(peer, PeerHead { td, hash: tip.hash() });
@@ -4537,10 +4533,7 @@ mod tests {
         let descent = work_of(&client, &stores, tip, FORK_VERIFY_DEPTH).await;
 
         let work = total_difficulty(&canonical[..=2]) + total_difficulty(&fork);
-        assert_eq!(
-            descent,
-            Descent::Proven(Proof { td: work, attached_at: 2 })
-        );
+        assert_eq!(descent, Descent::Proven(Proof { td: work, attached_at: 2 }));
         let numbers = requested_numbers(&client);
         assert!(each_once(&numbers), "{numbers:?}");
         // The fork's headers, the local head's number included (the fork replaces blocks 3 to 7).
@@ -4689,10 +4682,7 @@ mod tests {
         header.difficulty *= U256::from(2);
         let forged = SealedHeader::seal_slow(header);
         let started = Instant::now();
-        assert_eq!(
-            walk(vec![forged]).await,
-            Descent::Refused("a header breaks the parent rules")
-        );
+        assert_eq!(walk(vec![forged]).await, Descent::Refused("a header breaks the parent rules"));
         assert!(started.elapsed() < WALK_STALL, "the walk waited for the stall");
 
         // A response that does not link to the header it was asked below: the peers answer with a
@@ -5160,9 +5150,7 @@ mod tests {
         // The liar claims the most work, for a head nobody serves; the other peer is honest. The
         // liar's resolution is the one in flight when the honest peer connects.
         driver.on_peer_event(session(liar, &unserved, Some(head_td + U256::from(1_000)))).await;
-        driver
-            .on_peer_event(session(other, &honest, Some(head_td + honest.difficulty)))
-            .await;
+        driver.on_peer_event(session(other, &honest, Some(head_td + honest.difficulty))).await;
         assert_eq!(*driver.sync.resolving(), Some(unserved.hash()));
         driver.settle().await;
 
@@ -5242,8 +5230,8 @@ mod tests {
         driver.peer_state.cooldown_peer(closing);
         driver.peer_state.cooldown_peer(elapsing);
         assert!(
-            driver.peer_state.is_peer_cooling(&closing)
-                && driver.peer_state.is_peer_cooling(&elapsing)
+            driver.peer_state.is_peer_cooling(&closing) &&
+                driver.peer_state.is_peer_cooling(&elapsing)
         );
 
         // A closed session does not end the cooldown: it is the peer's, and a peer that
@@ -5254,8 +5242,8 @@ mod tests {
 
         tokio::time::advance(PEER_COOLDOWN).await;
         assert!(
-            !driver.peer_state.is_peer_cooling(&elapsing)
-                && !driver.peer_state.is_peer_cooling(&closing)
+            !driver.peer_state.is_peer_cooling(&elapsing) &&
+                !driver.peer_state.is_peer_cooling(&closing)
         );
         driver.on_tick().await;
         assert!(driver.peer_state.peer_cooldown().is_empty());
@@ -5290,12 +5278,8 @@ mod tests {
     /// A driver whose engine answers SYNCING for the tip of a 40-block chain on top of three
     /// canonical blocks, with one peer claiming that tip, and another claiming a lighter head,
     /// the first block of the chain, which the sync target excludes.
-    async fn syncing_to_a_far_tip() -> (
-        TestDriver<TestFullBlockClient>,
-        Vec<SealedHeader>,
-        (PeerId, PeerId),
-        SealedHeader,
-    ) {
+    async fn syncing_to_a_far_tip(
+    ) -> (TestDriver<TestFullBlockClient>, Vec<SealedHeader>, (PeerId, PeerId), SealedHeader) {
         let canonical = valid_chain(None, 3, STEADY_BLOCK_TIME, 0);
         let head_td = total_difficulty(&canonical);
         let far = valid_chain(Some(&canonical[2]), 40, STEADY_BLOCK_TIME, 0);
@@ -5317,9 +5301,7 @@ mod tests {
         driver.settle().await;
         assert!(driver.sync.sync_target().as_ref().is_some_and(|target| target.peer == source));
         // The other peer is honest but claims less than the target, which a sync target ignores.
-        driver
-            .on_peer_event(session(other, &far[0], Some(head_td + far[0].difficulty)))
-            .await;
+        driver.on_peer_event(session(other, &far[0], Some(head_td + far[0].difficulty))).await;
         driver.settle().await;
         assert!(!driver.peer_state.is_peer_cooling(&source));
         (test_driver, far, (source, other), tip)
@@ -5734,16 +5716,22 @@ mod tests {
         for header in &fork {
             client.insert(header.clone(), BlockBody::default());
         }
-        // Block 1500 of the fork is lighter than the local chain and there is no checkpoint to name:
-        // a far head is named once, and the backfill's first chunk is the one that must beat the old
-        // head (see `backfill`'s `a_heavier_fork_unwinds_to_its_attachment_*`).
+        // Block 1500 of the fork is lighter than the local chain and there is no checkpoint to
+        // name: a far head is named once, and the backfill's first chunk is the one that
+        // must beat the old head (see `backfill`'s
+        // `a_heavier_fork_unwinds_to_its_attachment_*`).
         let checkpoint = &fork[1499];
         let tip = fork.last().unwrap();
         let peer = PeerId::random();
         driver.on_peer_event(session(peer, tip, Some(fork_td))).await;
         driver.settle().await;
-        let named: Vec<_> =
-            recorded.lock().unwrap().forkchoices.iter().map(|state| state.head_block_hash).collect();
+        let named: Vec<_> = recorded
+            .lock()
+            .unwrap()
+            .forkchoices
+            .iter()
+            .map(|state| state.head_block_hash)
+            .collect();
         assert!(
             !named.contains(&checkpoint.hash()),
             "driver canonicalizes a lighter checkpoint: checkpoint TD={checkpoint_td}, local \
@@ -5753,8 +5741,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_fork_whose_first_chunk_is_lighter_than_the_local_head_is_refused_and_nothing_is_named()
-    {
+    async fn a_fork_whose_first_chunk_is_lighter_than_the_local_head_is_refused_and_nothing_is_named(
+    ) {
         // The same chains in chunks of 150 headers (threshold 100): the fork is heavier as a whole
         // but the first chunk's tip is not, and a chunk is handed over only when it beats the local
         // head, so the claim is refused with its cooldowns (the documented liveness limit of a fork
@@ -5806,9 +5794,7 @@ mod tests {
         let peer = PeerId::random();
         driver.on_peer_event(session(peer, &canonical[2], Some(head_td))).await;
         assert!(driver.peer_state.peers().contains_key(&peer));
-        driver
-            .on_peer_event(PeerEvent::SessionClosed { peer_id: peer, reason: None })
-            .await;
+        driver.on_peer_event(PeerEvent::SessionClosed { peer_id: peer, reason: None }).await;
         assert!(!driver.peer_state.peers().contains_key(&peer));
 
         // An announcement of the peer's that is handled after it left (the loop does that: the
@@ -5903,15 +5889,15 @@ mod tests {
         // One more hash forgets the oldest, and only it: the rest of the cache stays.
         driver.reject(Origin::Peer(peer), hashes[INVALID_CAPACITY], RejectReason::InvalidAncestor);
         assert!(!driver.live.invalid().contains(&hashes[0]), "the oldest hash was kept");
-        assert!(
-            hashes[1..=INVALID_CAPACITY].iter().all(|hash| driver.live.invalid().contains(hash))
-        );
+        assert!(hashes[1..=INVALID_CAPACITY]
+            .iter()
+            .all(|hash| driver.live.invalid().contains(hash)));
 
         // A hash that is there already neither grows the cache nor ages out another.
         driver.reject(Origin::Peer(peer), hashes[1], RejectReason::InvalidAncestor);
-        assert!(
-            hashes[1..=INVALID_CAPACITY].iter().all(|hash| driver.live.invalid().contains(hash))
-        );
+        assert!(hashes[1..=INVALID_CAPACITY]
+            .iter()
+            .all(|hash| driver.live.invalid().contains(hash)));
 
         // The next one evicts the second oldest.
         driver.reject(
@@ -6007,13 +5993,8 @@ mod tests {
         let hash = genuine.header.hash_slow();
         let td = total_difficulty(&canonical[..5]) + genuine.header.difficulty;
 
-        let fetched = |outcome| Fetched {
-            peer,
-            hash,
-            announced: None,
-            kind: FetchKind::Block,
-            outcome,
-        };
+        let fetched =
+            |outcome| Fetched { peer, hash, announced: None, kind: FetchKind::Block, outcome };
         let by_hash = fetched(FetchOutcome::Block(sealed(&without_uncles(&genuine))));
         driver.on_fetched(by_hash).await;
         assert!(recorded.lock().unwrap().payloads.is_empty(), "the engine saw the block");
@@ -6099,10 +6080,8 @@ mod tests {
         let client = TestFullBlockClient::default();
         let (mut driver, recorded, _outcomes) = driver(&canonical, &client, B256Set::default());
         let side = lost_side_blocks(&canonical, 1, &client, &driver);
-        let hashes = NewBlockHashes(vec![BlockHashNumber {
-            hash: side[0].hash(),
-            number: side[0].number,
-        }]);
+        let hashes =
+            NewBlockHashes(vec![BlockHashNumber { hash: side[0].hash(), number: side[0].number }]);
 
         deliver(&mut driver, EtcBlockAnnouncement::Hashes { peer: PeerId::random(), hashes }).await;
         assert_eq!(recorded.lock().unwrap().payloads, [side[0].hash()]);
@@ -6128,10 +6107,10 @@ mod tests {
         let (mut driver, recorded, _outcomes) = driver(&canonical, &client, B256Set::default());
         let side = lost_side_blocks(&canonical, 2, &client, &driver);
         let child = valid_chain(Some(&side[1]), 1, STEADY_BLOCK_TIME, 7).remove(0);
-        let td = total_difficulty(&canonical)
-            + side[0].difficulty
-            + side[1].difficulty
-            + child.difficulty;
+        let td = total_difficulty(&canonical) +
+            side[0].difficulty +
+            side[1].difficulty +
+            child.difficulty;
 
         deliver(&mut driver, announce(PeerId::random(), &child, td)).await;
         assert_eq!(
@@ -6477,13 +6456,8 @@ mod tests {
         let head = canonical.last().unwrap().number;
         // The client serves the branches only: a header it finds by number must be the one wanted.
         let log = RequestLog::default();
-        let (mut driver, recorded, mut outcomes) = driver_over(
-            &canonical,
-            u64::MAX,
-            log.clone(),
-            B256Set::default(),
-            B256Set::default(),
-        );
+        let (mut driver, recorded, mut outcomes) =
+            driver_over(&canonical, u64::MAX, log.clone(), B256Set::default(), B256Set::default());
         let seen = Arc::new(Mutex::new(Vec::new()));
         set_ancestor_rules(
             &mut driver,
@@ -6525,13 +6499,8 @@ mod tests {
         for header in &canonical {
             log.client.insert(header.clone(), BlockBody::default());
         }
-        let (mut driver, recorded, _outcomes) = driver_over(
-            &canonical,
-            u64::MAX,
-            log.clone(),
-            B256Set::default(),
-            B256Set::default(),
-        );
+        let (mut driver, recorded, _outcomes) =
+            driver_over(&canonical, u64::MAX, log.clone(), B256Set::default(), B256Set::default());
         let seen = Arc::new(Mutex::new(Vec::new()));
         set_ancestor_rules(
             &mut driver,
@@ -6584,13 +6553,8 @@ mod tests {
         let floor = head - MAX_ANCESTORS;
         // The client serves the branches only: a header it finds by number must be the one wanted.
         let log = RequestLog::default();
-        let (mut driver, recorded, mut outcomes) = driver_over(
-            &canonical,
-            u64::MAX,
-            log.clone(),
-            B256Set::default(),
-            B256Set::default(),
-        );
+        let (mut driver, recorded, mut outcomes) =
+            driver_over(&canonical, u64::MAX, log.clone(), B256Set::default(), B256Set::default());
         let seen = Arc::new(Mutex::new(Vec::new()));
         set_ancestor_rules(
             &mut driver,
@@ -6966,8 +6930,7 @@ mod tests {
         let canonical = valid_chain(None, 10, FAST_BLOCK_TIME, 0);
         let fork = valid_chain(Some(&canonical[5]), 20, FAST_BLOCK_TIME, 1);
         let tip = fork.last().unwrap();
-        let (mut driver, recorded, client) =
-            far_driver(&canonical, &[&canonical[..=5], &fork], 3);
+        let (mut driver, recorded, client) = far_driver(&canonical, &[&canonical[..=5], &fork], 3);
         recorded.lock().unwrap().syncing.insert(tip.hash());
         let fork_td = total_difficulty(&canonical[..=5]) + total_difficulty(&fork);
         assert!(fork_td > total_difficulty(&canonical));
@@ -7000,8 +6963,7 @@ mod tests {
         let canonical = valid_chain(None, 3, STEADY_BLOCK_TIME, 0);
         let far = valid_chain(Some(&canonical[2]), 40, STEADY_BLOCK_TIME, 0);
         let tip = far.last().unwrap();
-        let (mut driver, recorded, client) =
-            chunked_driver(&canonical, &[&canonical, &far], 3, 10);
+        let (mut driver, recorded, client) = chunked_driver(&canonical, &[&canonical, &far], 3, 10);
         recorded.lock().unwrap().syncing.insert(far[9].hash());
         let td = total_difficulty(&canonical) + total_difficulty(&far);
         let peer = PeerId::random();
@@ -7033,8 +6995,7 @@ mod tests {
         let canonical = valid_chain(None, 3, STEADY_BLOCK_TIME, 0);
         let far = valid_chain(Some(&canonical[2]), 40, STEADY_BLOCK_TIME, 0);
         let tip = far.last().unwrap();
-        let (mut driver, recorded, client) =
-            chunked_driver(&canonical, &[&canonical, &far], 3, 10);
+        let (mut driver, recorded, client) = chunked_driver(&canonical, &[&canonical, &far], 3, 10);
         let td = total_difficulty(&canonical) + total_difficulty(&far);
         let peer = PeerId::random();
         driver.on_peer_event(session(peer, tip, Some(td))).await;
@@ -7070,8 +7031,7 @@ mod tests {
         let canonical = valid_chain(None, 3, STEADY_BLOCK_TIME, 0);
         let far = valid_chain(Some(&canonical[2]), 40, STEADY_BLOCK_TIME, 0);
         let tip = far.last().unwrap();
-        let (mut driver, recorded, client) =
-            chunked_driver(&canonical, &[&canonical, &far], 3, 10);
+        let (mut driver, recorded, client) = chunked_driver(&canonical, &[&canonical, &far], 3, 10);
         let td = total_difficulty(&canonical) + total_difficulty(&far);
         driver.on_peer_event(session(PeerId::random(), tip, Some(td))).await;
         driver.settle().await;
@@ -7085,10 +7045,7 @@ mod tests {
             driver.settle().await;
         }
 
-        assert_eq!(
-            heads(&recorded),
-            [far[9].hash(), far[19].hash(), far[29].hash(), tip.hash()]
-        );
+        assert_eq!(heads(&recorded), [far[9].hash(), far[19].hash(), far[29].hash(), tip.hash()]);
         // Every header below the head was requested exactly once across the four chunks. Besides,
         // each chunk's ancestor search asked once for the number of the local head, which is what
         // an extension costs: 2, 12, 22 and 32.
@@ -7116,7 +7073,11 @@ mod tests {
         driver.on_peer_event(session(peer, tip, Some(real * U256::from(10)))).await;
         driver.settle().await;
 
-        assert_eq!(heads(&recorded), [far[9].hash()], "the lie kept the first chunk from being named");
+        assert_eq!(
+            heads(&recorded),
+            [far[9].hash()],
+            "the lie kept the first chunk from being named"
+        );
         assert!(!driver.peer_state.is_peer_cooling(&peer));
 
         // The final chunk, whose tip is the claimed head, holds the claim to the verified work.
@@ -7156,7 +7117,9 @@ mod tests {
         let child = valid_chain(Some(&canonical[2]), 1, STEADY_BLOCK_TIME, 9).remove(0);
         let child_td = total_difficulty(&canonical) + child.difficulty;
         let other = PeerId::random();
-        driver.on_peer_event(session(other, &canonical[2], Some(total_difficulty(&canonical)))).await;
+        driver
+            .on_peer_event(session(other, &canonical[2], Some(total_difficulty(&canonical))))
+            .await;
         deliver(&mut driver, announce(other, &child, child_td)).await;
         assert!(recorded.lock().unwrap().payloads.contains(&child.hash()));
         assert_eq!(heads(&recorded).last(), Some(&child.hash()));
@@ -7198,8 +7161,8 @@ mod tests {
             request: HeadersRequest,
             priority: Priority,
         ) -> Self::Output {
-            if matches!(request.start, BlockHashOrNumber::Number(_))
-                && let Some(hook) = self.hook.lock().unwrap().take()
+            if matches!(request.start, BlockHashOrNumber::Number(_)) &&
+                let Some(hook) = self.hook.lock().unwrap().take()
             {
                 hook();
             }
@@ -7383,8 +7346,7 @@ mod tests {
         let tip = detached.last().unwrap();
         // The peer serves its own chain, genesis block included: nothing it has is the local
         // chain's, so every leg detaches.
-        let (mut driver, recorded, _client) =
-            far_driver(&canonical, &[&elsewhere, &detached], 3);
+        let (mut driver, recorded, _client) = far_driver(&canonical, &[&elsewhere, &detached], 3);
         let seals = Arc::new(RecordingSeals::default());
         driver.seals = seals.clone();
         let td = total_difficulty(&elsewhere) + total_difficulty(&detached);
@@ -7497,9 +7459,7 @@ mod tests {
         let (mut driver, _recorded, _client) = far_driver(&canonical, &[&canonical, &forged], 3);
         driver.seals = Arc::new(OnlyThisSeal { accepted: B256::ZERO, calls: AtomicUsize::new(0) });
         let before = rows_of_the_database(&driver);
-        driver
-            .on_peer_event(session(PeerId::random(), forged.last().unwrap(), Some(td)))
-            .await;
+        driver.on_peer_event(session(PeerId::random(), forged.last().unwrap(), Some(td))).await;
         driver.settle().await;
         assert_eq!(rows_of_the_database(&driver), before, "a refused chunk was written");
     }
@@ -7527,12 +7487,9 @@ mod tests {
 
     /// A driver syncing to the far head `tip` (the engine answers SYNCING), with the chunk that
     /// was handed over for it in the link.
-    async fn syncing_to_a_far_head() -> (
-        Driver<TestFactory, RecordingClient>,
-        Arc<Mutex<Recorded>>,
-        Vec<SealedHeader>,
-        PeerId,
-    ) {
+    async fn syncing_to_a_far_head(
+    ) -> (Driver<TestFactory, RecordingClient>, Arc<Mutex<Recorded>>, Vec<SealedHeader>, PeerId)
+    {
         let canonical = valid_chain(None, 3, STEADY_BLOCK_TIME, 0);
         let far = valid_chain(Some(&canonical[2]), 18, STEADY_BLOCK_TIME, 0);
         let tip = far.last().unwrap();
@@ -7616,8 +7573,8 @@ mod tests {
         assert_eq!(*driver.sync.sync_target(), None);
         assert!(driver.live.invalid().contains(&tip.hash()));
         assert!(
-            driver.peer_state.is_peer_cooling(&peer)
-                && !driver.peer_state.peers().contains_key(&peer)
+            driver.peer_state.is_peer_cooling(&peer) &&
+                !driver.peer_state.peers().contains_key(&peer)
         );
         assert_eq!(driver.link.chunk_tip(), None);
         // The head was reached: the update goes out at once and the engine's answer ends the
@@ -7645,8 +7602,7 @@ mod tests {
         let canonical = valid_chain(None, 3, STEADY_BLOCK_TIME, 0);
         let far = valid_chain(Some(&canonical[2]), 18, STEADY_BLOCK_TIME, 0);
         let plus = valid_chain(far.last(), 1, STEADY_BLOCK_TIME, 0);
-        let (mut driver, recorded, _client) =
-            far_driver(&canonical, &[&canonical, &far, &plus], 3);
+        let (mut driver, recorded, _client) = far_driver(&canonical, &[&canonical, &far, &plus], 3);
         let (tip, plus) = (far.last().unwrap(), &plus[0]);
         recorded.lock().unwrap().syncing.insert(tip.hash());
         let td = total_difficulty(&canonical) + total_difficulty(&far);
@@ -7709,8 +7665,7 @@ mod tests {
     ) {
         let canonical = valid_chain(None, 3, STEADY_BLOCK_TIME, 0);
         let far = valid_chain(Some(&canonical[2]), 40, STEADY_BLOCK_TIME, 0);
-        let (mut driver, recorded, client) =
-            chunked_driver(&canonical, &[&canonical, &far], 3, 10);
+        let (mut driver, recorded, client) = chunked_driver(&canonical, &[&canonical, &far], 3, 10);
         recorded.lock().unwrap().syncing.insert(far[9].hash());
         let td = total_difficulty(&canonical) + total_difficulty(&far);
         driver.on_peer_event(session(PeerId::random(), far.last().unwrap(), Some(td))).await;
@@ -7773,8 +7728,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_rolled_back_verdict_gives_the_target_up_without_cooling_anything_and_resolves_again(
-    ) {
+    async fn a_rolled_back_verdict_gives_the_target_up_without_cooling_anything_and_resolves_again()
+    {
         // The run rolled the node back under the chunk: nothing is wrong with the claim, the
         // head or the peer, so none of them cools down and the next tick resolves the claim again.
         let (mut driver, recorded, far, peer) = syncing_to_a_far_head().await;
@@ -7801,8 +7756,7 @@ mod tests {
         let canonical = valid_chain(None, 3, STEADY_BLOCK_TIME, 0);
         let far = valid_chain(Some(&canonical[2]), 40, STEADY_BLOCK_TIME, 0);
         let tip = far.last().unwrap();
-        let (mut driver, recorded, client) =
-            chunked_driver(&canonical, &[&canonical, &far], 3, 10);
+        let (mut driver, recorded, client) = chunked_driver(&canonical, &[&canonical, &far], 3, 10);
         recorded.lock().unwrap().syncing.insert(far[9].hash());
         let td = total_difficulty(&canonical) + total_difficulty(&far);
         let peer = PeerId::random();
@@ -7921,7 +7875,11 @@ mod tests {
         driver.on_peer_event(session(peer, tip, Some(td))).await;
         driver.settle().await;
 
-        assert_eq!(heads(&recorded), [tip.hash()], "the orphan chunk kept the claim from being resolved");
+        assert_eq!(
+            heads(&recorded),
+            [tip.hash()],
+            "the orphan chunk kept the claim from being resolved"
+        );
         // VALID: the target ended and so did its chunk; the orphan is long gone.
         assert_eq!(driver.link.chunk_tip(), None);
 
@@ -8067,7 +8025,8 @@ mod tests {
             &self,
             peer: PeerId,
             hash: B256,
-        ) -> Option<futures::future::BoxFuture<'static, Result<Header, chain::ProbeFault>>> {
+        ) -> Option<futures::future::BoxFuture<'static, Result<Header, chain::ProbeFault>>>
+        {
             self.asked.lock().unwrap().push((peer, hash));
             let answer = self.answers.lock().unwrap().get(&peer).cloned();
             Some(Box::pin(async move { answer.unwrap_or(Err(chain::ProbeFault::NoAnswer)) }))
@@ -8241,7 +8200,10 @@ mod tests {
         let headers: Vec<Header> = chain.iter().map(SealedHeader::clone_header).collect();
         assert_eq!(chain::validate_head_answer(&[]), Err(chain::ProbeFault::Unavailable));
         assert_eq!(chain::validate_head_answer(&headers[..1]), Ok(headers[0].clone()));
-        assert_matches!(chain::validate_head_answer(&headers[..2]), Err(chain::ProbeFault::Malformed(_)));
+        assert_matches!(
+            chain::validate_head_answer(&headers[..2]),
+            Err(chain::ProbeFault::Malformed(_))
+        );
     }
 
     #[tokio::test]
@@ -8447,7 +8409,11 @@ mod tests {
 
         // A peer that cannot serve its chain at the target, or does not answer, is refused
         // without a report: that is no proof it lies.
-        for fault in [chain::ProbeFault::Unavailable, chain::ProbeFault::NoAnswer, chain::ProbeFault::OutOfRange] {
+        for fault in [
+            chain::ProbeFault::Unavailable,
+            chain::ProbeFault::NoAnswer,
+            chain::ProbeFault::OutOfRange,
+        ] {
             let (mut driver, recorded, _client) =
                 chunked_driver(&canonical, &[&canonical, slice::from_ref(&head)], 3, 10);
             let probe = Arc::new(ScriptedProbe::default());
@@ -8619,7 +8585,12 @@ mod tests {
             .await;
         driver.settle().await;
         for tick in 1..=limit {
-            if recorded.lock().unwrap().forkchoices.iter().any(|f| f.head_block_hash == honest.hash())
+            if recorded
+                .lock()
+                .unwrap()
+                .forkchoices
+                .iter()
+                .any(|f| f.head_block_hash == honest.hash())
             {
                 return Some(tick - 1);
             }
@@ -8642,14 +8613,20 @@ mod tests {
         // A deterministic stand-in for the unpredictable pick: a linear congruential generator.
         let state = Arc::new(AtomicUsize::new(12_345));
         *driver.0.sync.pick_mut() = Box::new(move |len| {
-            let next = state.load(Ordering::SeqCst).wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let next =
+                state.load(Ordering::SeqCst).wrapping_mul(1_103_515_245).wrapping_add(12_345);
             state.store(next, Ordering::SeqCst);
             (next >> 16) % len
         });
 
-        let ticks =
-            ticks_until_the_honest_head_is_named(&mut driver, &liars, honest_peer, &honest, 2 * LIARS)
-                .await;
+        let ticks = ticks_until_the_honest_head_is_named(
+            &mut driver,
+            &liars,
+            honest_peer,
+            &honest,
+            2 * LIARS,
+        )
+        .await;
 
         let ticks = ticks.expect("the honest head was never named");
         // Best claim first, every tick resolves one liar and the honest peer comes last, after
@@ -8682,9 +8659,14 @@ mod tests {
         let (mut driver, liars, honest_peer, honest) = liars_and_an_honest_peer(LIARS);
         *driver.0.sync.pick_mut() = Box::new(|_| 0);
 
-        let ticks =
-            ticks_until_the_honest_head_is_named(&mut driver, &liars, honest_peer, &honest, 2 * LIARS)
-                .await;
+        let ticks = ticks_until_the_honest_head_is_named(
+            &mut driver,
+            &liars,
+            honest_peer,
+            &honest,
+            2 * LIARS,
+        )
+        .await;
 
         let ticks = ticks.expect("the honest head was never named");
         assert!(ticks <= LIARS + 1, "it took {ticks} ticks");
@@ -8718,8 +8700,8 @@ mod tests {
         assert_eq!(heads(recorded), [honest.hash()]);
     }
 
-
-    // ---- the walk, the seals and the weighing of one chunk ---------------------------------------
+    // ---- the walk, the seals and the weighing of one chunk
+    // ---------------------------------------
 
     #[tokio::test]
     async fn a_walk_attaches_where_its_lowest_header_builds_on_the_local_head() {
@@ -8776,10 +8758,10 @@ mod tests {
 
     #[tokio::test]
     async fn the_first_header_of_each_leg_is_held_to_the_parent_rules() {
-        // A fork leaves the local chain at block 5 of 10. Leg one takes the fork's headers above the
-        // local head and leg two continues below them with a downloader of its own, so the pair
-        // across the two legs is the walk's to check: the header at 9 is dated before the fork's
-        // header at 10 built on it.
+        // A fork leaves the local chain at block 5 of 10. Leg one takes the fork's headers above
+        // the local head and leg two continues below them with a downloader of its own, so
+        // the pair across the two legs is the walk's to check: the header at 9 is dated
+        // before the fork's header at 10 built on it.
         let canonical = valid_chain(None, 10, FAST_BLOCK_TIME, 0);
         let fork_low = valid_chain(Some(&canonical[5]), 4, FAST_BLOCK_TIME, 1); // 6..=9
         let nine = fork_low.last().unwrap();
@@ -9244,8 +9226,7 @@ mod tests {
         let far = valid_chain(Some(&canonical[2]), 18, STEADY_BLOCK_TIME, 0);
         let tip = far.last().unwrap();
         let real = total_difficulty(&canonical) + total_difficulty(&far);
-        let (mut driver, recorded, client) =
-            chunked_driver(&canonical, &[&canonical, &far], 3, 10);
+        let (mut driver, recorded, client) = chunked_driver(&canonical, &[&canonical, &far], 3, 10);
         let probe = Arc::new(SearchProbe::over(&client));
         driver.probe = probe.clone();
         recorded.lock().unwrap().syncing.insert(far[9].hash());
@@ -9312,7 +9293,9 @@ mod tests {
     /// and the walk's header client, `client` over `served`, starves or slows the walk down to it:
     /// what other peers can do, since the walk asks any peer. Only the usual cooldowns follow and
     /// the claimant keeps the deep walk.
-    async fn an_honest_deep_claimant_keeps_the_deep_walk<C: BlockClient<Block = Block> + 'static>(
+    async fn an_honest_deep_claimant_keeps_the_deep_walk<
+        C: BlockClient<Block = Block> + 'static,
+    >(
         client: C,
         served: &TestFullBlockClient,
     ) {
@@ -9524,9 +9507,7 @@ mod tests {
         let CheapChain { canonical, cheap, honest, .. } = chain;
         let (mut driver, recorded, _client) = chunked_driver(canonical, &[canonical, cheap], 3, 10);
         let liar = PeerId::random();
-        driver
-            .on_peer_event(session(liar, cheap.last().unwrap(), Some(U256::MAX >> 8)))
-            .await;
+        driver.on_peer_event(session(liar, cheap.last().unwrap(), Some(U256::MAX >> 8))).await;
         driver.settle().await;
         assert_eq!(heads(&recorded), [cheap[9].hash()], "the cheap chunk was not named");
         insert_canonical(&driver.provider, &cheap[..10]);
@@ -9697,10 +9678,11 @@ mod tests {
 
     #[tokio::test]
     async fn one_deep_chunk_of_the_attacker_puts_the_honest_chain_past_the_maximum_fork_depth() {
-        // The node is on the honest chain (head 42). An attacker whose chain forks at 2 (the maximum
-        // fork depth below the head) and out-works the 40 honest blocks uses the search for ITS
-        // chunk; one chunk later the honest chain forks past the maximum and is refused for good
-        // although it is far heavier. The attacker needs real work for this.
+        // The node is on the honest chain (head 42). An attacker whose chain forks at 2 (the
+        // maximum fork depth below the head) and out-works the 40 honest blocks uses the
+        // search for ITS chunk; one chunk later the honest chain forks past the maximum and
+        // is refused for good although it is far heavier. The attacker needs real work for
+        // this.
         let canonical = valid_chain(None, 3, STEADY_BLOCK_TIME, 0);
         let honest = valid_chain(Some(&canonical[2]), 200, STEADY_BLOCK_TIME, 0);
         let attacker = valid_chain(Some(&canonical[2]), 60, FAST_BLOCK_TIME, 1);
@@ -9738,11 +9720,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_honest_head_just_above_the_local_head_is_near_and_refused_below_the_verify_depth()
-    {
-        // Complements the test above: the honest chain is a few blocks TALLER than the local (cheap)
-        // head but within the backfill threshold (3): still near, so no search, and refused by the
-        // verify depth. One block past the threshold it is far and adopted through the search.
+    async fn an_honest_head_just_above_the_local_head_is_near_and_refused_below_the_verify_depth() {
+        // Complements the test above: the honest chain is a few blocks TALLER than the local
+        // (cheap) head but within the backfill threshold (3): still near, so no search, and
+        // refused by the verify depth. One block past the threshold it is far and adopted
+        // through the search.
         let canonical = valid_chain(None, 3, STEADY_BLOCK_TIME, 0);
         let cheap = valid_chain(Some(&canonical[2]), 305, 120, 7);
         let honest = valid_chain(Some(&canonical[2]), 320, FAST_BLOCK_TIME, 1);
@@ -9882,11 +9864,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_cheap_chunk_whose_claim_was_true_does_not_put_the_honest_chain_out_of_reach() {
-        // No lie about the total difficulty at all: the cheap chain's head is claimed with its exact
-        // work, so its only chunk ends at the claimed head and the claim holds. It is picked once at
-        // random while the honest peer is connected. A claim that held says the peer told the truth
-        // about the work, not that its chain is the heaviest: the honest chain must still be
-        // reachable.
+        // No lie about the total difficulty at all: the cheap chain's head is claimed with its
+        // exact work, so its only chunk ends at the claimed head and the claim holds. It is
+        // picked once at random while the honest peer is connected. A claim that held says
+        // the peer told the truth about the work, not that its chain is the heaviest: the
+        // honest chain must still be reachable.
         let canonical = valid_chain(None, 3, STEADY_BLOCK_TIME, 0);
         let cheap = valid_chain(Some(&canonical[2]), 10, 120, 7);
         let honest = valid_chain(Some(&canonical[2]), 40, FAST_BLOCK_TIME, 1);
@@ -9898,7 +9880,8 @@ mod tests {
             chunked_driver(&canonical, &[&canonical, &cheap], 3, 10);
         let (liar, honest_peer) = (PeerId::random(), PeerId::random());
         driver
-            .peer_state.peers_mut()
+            .peer_state
+            .peers_mut()
             .insert(honest_peer, PeerHead { td: honest_td, hash: honest.last().unwrap().hash() });
         *driver.sync.random_next_mut() = true;
         *driver.sync.pick_mut() = Box::new(|len| len - 1);
@@ -10015,8 +9998,8 @@ mod tests {
             *driver.sync.verify_depth_mut() = 5;
             let target = honest.iter().find(|h| h.number == top + 10).unwrap();
             // The honest chain is heavier at the target's height than the cheap chain is now.
-            let honest_at = total_difficulty(&canonical)
-                + total_difficulty(&honest[..(target.number - 3) as usize]);
+            let honest_at = total_difficulty(&canonical) +
+                total_difficulty(&honest[..(target.number - 3) as usize]);
             assert!(honest_at > total_difficulty(&state));
             recorded.lock().unwrap().syncing.insert(target.hash());
             let honest_td = total_difficulty(&canonical) + total_difficulty(&honest);
@@ -10165,9 +10148,10 @@ mod tests {
     async fn a_claimant_that_lies_about_the_common_ancestor_gets_nothing_handed_over() {
         // The node is three cheap chunks in (head 32) and the claimant's chain really forks at 2,
         // but it answers the search as if it shared the local chain up to a higher block (a number
-        // that is not its ancestor, or answers that are not monotone). The walk, the only thing that
-        // proves anything, finds that its chain does not pass through that block and refuses at that
-        // floor as misleading (the claimant is reported), with nothing sealed or handed over.
+        // that is not its ancestor, or answers that are not monotone). The walk, the only thing
+        // that proves anything, finds that its chain does not pass through that block and
+        // refuses at that floor as misleading (the claimant is reported), with nothing
+        // sealed or handed over.
         let chain = cheap_chain();
         let local: Vec<SealedHeader> = chain
             .canonical
@@ -10253,8 +10237,7 @@ mod tests {
         let far = valid_chain(Some(&canonical[2]), 18, STEADY_BLOCK_TIME, 0);
         let tip = far.last().unwrap();
         let td = total_difficulty(&canonical) + total_difficulty(&far);
-        let (mut driver, recorded, client) =
-            chunked_driver(&canonical, &[&canonical, &far], 3, 10);
+        let (mut driver, recorded, client) = chunked_driver(&canonical, &[&canonical, &far], 3, 10);
         let probe = Arc::new(SearchProbe::over(&client));
         driver.probe = probe.clone();
         recorded.lock().unwrap().syncing.insert(far[9].hash());
@@ -10712,21 +10695,12 @@ mod tests {
             // Another block at a number inside the chunk.
             (requiring(&[(at, other[5].hash())]), vec![other[5].clone_header()], false),
             // The tip itself is the excluded one.
-            (
-                requiring(&[(tip.number, other[17].hash())]),
-                vec![other[17].clone_header()],
-                false,
-            ),
+            (requiring(&[(tip.number, other[17].hash())]), vec![other[17].clone_header()], false),
             // A number the chunk does not hold (below it, the local chain's): nothing to refuse.
-            (
-                requiring(&[(1, canonical[1].hash())]),
-                vec![canonical[1].clone_header()],
-                true,
-            ),
+            (requiring(&[(1, canonical[1].hash())]), vec![canonical[1].clone_header()], true),
         ];
         for (index, (required, shown, followed)) in cases.into_iter().enumerate() {
-            let (mut driver, recorded, client) =
-                far_driver(&canonical, &[&canonical, &far], 3);
+            let (mut driver, recorded, client) = far_driver(&canonical, &[&canonical, &far], 3);
             recorded.lock().unwrap().syncing.insert(tip.hash());
             let seals = Arc::new(RecordingSeals::default());
             driver.seals = seals.clone();
@@ -10798,8 +10772,8 @@ mod tests {
         assert_eq!(slot(&driver), None);
         assert!(seals.checked().is_empty());
         assert!(
-            driver.peer_state.is_peer_cooling(&liar)
-                && !driver.peer_state.peers().contains_key(&liar)
+            driver.peer_state.is_peer_cooling(&liar) &&
+                !driver.peer_state.peers().contains_key(&liar)
         );
         assert!(driver.sync.unavailable().contains_key(&cheap.last().unwrap().hash()));
 
@@ -10812,9 +10786,7 @@ mod tests {
         driver.link.replace_required(required);
         recorded.lock().unwrap().syncing.insert(honest[9].hash());
         let honest_peer = PeerId::random();
-        driver
-            .on_peer_event(session(honest_peer, honest.last().unwrap(), Some(*honest_td)))
-            .await;
+        driver.on_peer_event(session(honest_peer, honest.last().unwrap(), Some(*honest_td))).await;
         driver.settle().await;
 
         assert_eq!(heads(&recorded), [honest[9].hash()]);
@@ -10824,15 +10796,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_local_chain_with_an_excluded_block_still_adopts_a_fork_that_holds_the_required_one() {
+    async fn a_local_chain_with_an_excluded_block_still_adopts_a_fork_that_holds_the_required_one()
+    {
         // The local chain has block 8 of its own; the fork's is required. Startup says
         // so (and only that), and the fork, which attaches below block 8 and holds the required
         // block, is followed as any heavier fork is.
         let canonical = valid_chain(None, 10, FAST_BLOCK_TIME, 0);
         let fork = valid_chain(Some(&canonical[5]), 20, FAST_BLOCK_TIME, 1);
         let tip = fork.last().unwrap();
-        let (mut driver, recorded, client) =
-            far_driver(&canonical, &[&canonical[..=5], &fork], 3);
+        let (mut driver, recorded, client) = far_driver(&canonical, &[&canonical[..=5], &fork], 3);
         recorded.lock().unwrap().syncing.insert(tip.hash());
         let fork_td = total_difficulty(&canonical[..=5]) + total_difficulty(&fork);
         assert!(fork_td > total_difficulty(&canonical));
@@ -10952,8 +10924,8 @@ mod tests {
         assert!(heads(&recorded).is_empty());
         assert_eq!(*driver.sync.sync_target(), None);
         assert!(
-            driver.peer_state.is_peer_cooling(&peer)
-                && !driver.peer_state.peers().contains_key(&peer)
+            driver.peer_state.is_peer_cooling(&peer) &&
+                !driver.peer_state.peers().contains_key(&peer)
         );
         assert!(!driver.live.invalid().contains(&block.hash()));
 
@@ -11136,8 +11108,8 @@ mod tests {
         assert!(heads(&recorded).is_empty());
         assert!(driver.sync.resolving().is_none() && driver.sync.sync_target().is_none());
         assert!(
-            driver.peer_state.peers().contains_key(&peer)
-                && !driver.peer_state.is_peer_cooling(&peer)
+            driver.peer_state.peers().contains_key(&peer) &&
+                !driver.peer_state.is_peer_cooling(&peer)
         );
         assert_eq!(driver.needed_checks(&peer), Some(BlockNumHash::new(number, hash)));
 
@@ -11268,7 +11240,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn required_blocks_a_peer_with_a_head_between_a_pin_and_the_checkpoint_is_asked_the_pin() {
+    async fn required_blocks_a_peer_with_a_head_between_a_pin_and_the_checkpoint_is_asked_the_pin()
+    {
         // A peer whose announced head is at 9, above the pin (6) and below the checkpoint (12),
         // owes the pin only, one request; the checkpoint is above its head and is not asked.
         let ((mut driver, recorded, probe, _, far, td), pin, checkpoint) =
@@ -11297,7 +11270,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn required_blocks_a_peer_that_passed_on_the_pin_owes_the_checkpoint_once_its_head_is_above_it() {
+    async fn required_blocks_a_peer_that_passed_on_the_pin_owes_the_checkpoint_once_its_head_is_above_it(
+    ) {
         // What a peer has shown is the highest required number it showed (`PeerChecks::shown`);
         // what it owes is recomputed from its head number every time. A peer that showed the pin
         // and then announces a head above the checkpoint owes the checkpoint and is no candidate
@@ -11350,10 +11324,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn required_blocks_a_peer_that_answers_empty_for_the_highest_is_retried_never_asked_lower() {
-        // A peer that cannot serve the checkpoint (behind it, or withholding it) answers nothing: no
-        // verdict, and the same highest block is asked again on the existing schedule (30 s three
-        // times, then 600 s). It is never asked for the pin below, which would get it stuck.
+    async fn required_blocks_a_peer_that_answers_empty_for_the_highest_is_retried_never_asked_lower(
+    ) {
+        // A peer that cannot serve the checkpoint (behind it, or withholding it) answers nothing:
+        // no verdict, and the same highest block is asked again on the existing schedule
+        // (30 s three times, then 600 s). It is never asked for the pin below, which would
+        // get it stuck.
         tokio::time::pause();
         let ((mut driver, recorded, probe, _, far, td), pin, checkpoint) =
             pin_and_checkpoint_driver();
@@ -11396,8 +11372,8 @@ mod tests {
         assert!(asked.iter().all(|&asked| asked == (peer, checkpoint.number)));
         // No verdict: still connected, not reported, not cooling, owes the checkpoint, no source.
         assert!(
-            driver.peer_state.peers().contains_key(&peer)
-                && !driver.peer_state.is_peer_cooling(&peer)
+            driver.peer_state.peers().contains_key(&peer) &&
+                !driver.peer_state.is_peer_cooling(&peer)
         );
         assert!(probe.reported.lock().unwrap().is_empty());
         assert!(probe.disconnected.lock().unwrap().is_empty());
@@ -11656,7 +11632,8 @@ mod tests {
         let other = valid_chain(Some(&canonical[2]), 18, STEADY_BLOCK_TIME, 7);
         let far = valid_chain(Some(&canonical[2]), 18, STEADY_BLOCK_TIME, 0);
         let (number, hash) = block_of(&far, 8);
-        let (mut driver, _recorded, _probe, _, _, td) = checked_driver(requiring(&[(number, hash)]));
+        let (mut driver, _recorded, _probe, _, _, td) =
+            checked_driver(requiring(&[(number, hash)]));
         let gated = Arc::new(GatedProbe::default());
         driver.probe = gated.clone();
         let tip = far.last().unwrap();
@@ -11716,7 +11693,8 @@ mod tests {
             _peer: PeerId,
             number: u64,
         ) -> futures::future::BoxFuture<'static, Result<Header, chain::ProbeFault>> {
-            let header = self.chain.iter().find(|header| header.number == number).unwrap().clone_header();
+            let header =
+                self.chain.iter().find(|header| header.number == number).unwrap().clone_header();
             let delay = self.delay;
             Box::pin(async move {
                 tokio::time::sleep(delay).await;
@@ -11728,7 +11706,8 @@ mod tests {
             &self,
             _peer: PeerId,
             hash: B256,
-        ) -> Option<futures::future::BoxFuture<'static, Result<Header, chain::ProbeFault>>> {
+        ) -> Option<futures::future::BoxFuture<'static, Result<Header, chain::ProbeFault>>>
+        {
             let header =
                 self.chain.iter().find(|header| header.hash() == hash).unwrap().clone_header();
             let delay = self.delay;
@@ -11910,14 +11889,8 @@ mod tests {
             cached.sort_unstable();
             Left {
                 peer_is_source: self.driver.peer_state.peers().contains_key(&self.peer),
-                peer_cooling: is_fresh(
-                    peer_cooldown_left(&self.driver, &self.peer),
-                    PEER_COOLDOWN,
-                ),
-                claim_cooling: is_fresh(
-                    claim_cooldown(&self.driver, &claim),
-                    UNAVAILABLE_COOLDOWN,
-                ),
+                peer_cooling: is_fresh(peer_cooldown_left(&self.driver, &self.peer), PEER_COOLDOWN),
+                claim_cooling: is_fresh(claim_cooldown(&self.driver, &claim), UNAVAILABLE_COOLDOWN),
                 cached_invalid: cached,
                 penalties: penalties(&mut self.outcomes),
                 reported: self.probe.reported.lock().unwrap().len(),
@@ -11978,8 +11951,7 @@ mod tests {
     // ---- a far chain whose chunk holds the wrong block at N ----
 
     #[tokio::test]
-    async fn required_blocks_a_far_chunk_holding_a_required_block_ends_the_walk_before_any_seal(
-    ) {
+    async fn required_blocks_a_far_chunk_holding_a_required_block_ends_the_walk_before_any_seal() {
         // `excluded` in the walk, every source: the walk ends at the header at the required number,
         // before the weight and any seal (`Far::Excluded`). The peer is reported through the probe,
         // dropped and cooled, the claim cools; nothing is cached as invalid and no outcome
@@ -12006,9 +11978,10 @@ mod tests {
 
     #[tokio::test]
     async fn required_blocks_a_claimed_head_at_a_required_number_is_refused_at_once() {
-        // `resolve_sync`, every source: the claimed head is compared with the required block as soon
-        // as its header is fetched, before the chunk's target is probed, a walk or a seal, whether
-        // the head is far above its first chunk or inside it. Same cleanup as any excluded chain.
+        // `resolve_sync`, every source: the claimed head is compared with the required block as
+        // soon as its header is fetched, before the chunk's target is probed, a walk or a
+        // seal, whether the head is far above its first chunk or inside it. Same cleanup as
+        // any excluded chain.
         for source in SOURCES {
             for chunk in [Some(5), None] {
                 let mut claim = FarClaim::new().requiring(source, 17);
@@ -12038,7 +12011,6 @@ mod tests {
         let wanted = valid_chain(Some(&canonical[3]), 1, STEADY_BLOCK_TIME, 5)[0].hash();
         (canonical, block, wanted)
     }
-
 
     /// The live block against the set `source` gives (every source): refused before the
     /// engine, cached, the peer penalised with the exact reason; no probe report, no cooldown;
@@ -12088,10 +12060,10 @@ mod tests {
 
     #[tokio::test]
     async fn required_blocks_insert_refuses_an_excluded_block_without_a_trace() {
-        // The backstop in `insert` (every source): a block that reaches it at a required number with
-        // another hash is not sent to the engine and `None` is returned, with an error in the log
-        // only: nothing is cached, nobody is penalised or reported. `check_required` stops every
-        // block earlier.
+        // The backstop in `insert` (every source): a block that reaches it at a required number
+        // with another hash is not sent to the engine and `None` is returned, with an error
+        // in the log only: nothing is cached, nobody is penalised or reported.
+        // `check_required` stops every block earlier.
         for source in SOURCES {
             let (canonical, block, wanted) = live_block();
             let client = TestFullBlockClient::default();
@@ -12135,8 +12107,8 @@ mod tests {
         // `seal_chunk`, the backstop: with the walk's own check blind (the link's set empty), the
         // whole chunk is walked and weighed and the header at the required number fails
         // `validate_header`: `ChunkInvalid`. That header's hash is cached as invalid, the peer is
-        // penalised through an import outcome (`BadBlock`), dropped and cooled, not reported through
-        // the probe. Production never reaches it: the driver's check runs first.
+        // penalised through an import outcome (`BadBlock`), dropped and cooled, not reported
+        // through the probe. Production never reaches it: the driver's check runs first.
         for source in SOURCES {
             let mut claim = FarClaim::new();
             let (number, wanted) = (claim.other[5].number, claim.other[5].hash());
@@ -12196,10 +12168,10 @@ mod tests {
                 assert_eq!(recorded.lock().unwrap().payloads, [block.hash()], "{source:?}");
                 assert!(driver.live.invalid().is_empty(), "{source:?}");
                 assert_matches!(
-                        outcomes.try_recv().unwrap().result,
-                        Ok(BlockValidation::ValidBlock { .. }),
-                        "{source:?}",
-                    );
+                    outcomes.try_recv().unwrap().result,
+                    Ok(BlockValidation::ValidBlock { .. }),
+                    "{source:?}",
+                );
             }
 
             // The engine's verdict, as the real engine words it.
@@ -12230,8 +12202,8 @@ mod tests {
 
     /// A side chain of 405 blocks that forks off a 70-block local chain below its head, announced
     /// by its tip: the ancestors are fetched and connected oldest first.
-    fn side_chain_announcement(
-    ) -> (Vec<SealedHeader>, Vec<SealedHeader>, TestFullBlockClient, U256) {
+    fn side_chain_announcement() -> (Vec<SealedHeader>, Vec<SealedHeader>, TestFullBlockClient, U256)
+    {
         let canonical = valid_chain(None, 70, STEADY_BLOCK_TIME, 0);
         let side = valid_chain(Some(&canonical[64]), 405, FAST_BLOCK_TIME, 1);
         let client = TestFullBlockClient::default();
@@ -12394,10 +12366,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_far_tip_is_not_named_when_the_link_holds_another_chunk() {
-        // Nothing offers into an occupied slot in practice; if it happened, the offer is refused and
-        // the far tip is not named: nothing is cooled, the held chunk is dropped as an orphan on the
-        // next tick, and the claim is resolved again. The resolution runs on the blocking pool: no
-        // paused clock.
+        // Nothing offers into an occupied slot in practice; if it happened, the offer is refused
+        // and the far tip is not named: nothing is cooled, the held chunk is dropped as an
+        // orphan on the next tick, and the claim is resolved again. The resolution runs on
+        // the blocking pool: no paused clock.
         let canonical = valid_chain(None, 3, STEADY_BLOCK_TIME, 0);
         let far = valid_chain(Some(&canonical[2]), 18, STEADY_BLOCK_TIME, 0);
         let other = valid_chain(Some(&canonical[2]), 6, STEADY_BLOCK_TIME, 4);
@@ -12488,13 +12460,8 @@ mod tests {
         let (factory, _store) = test_store();
         insert_canonical(&factory, &canonical);
         let wrong = B256::repeat_byte(0xaa);
-        let required = requiring(&[
-            (0, wrong),
-            (2, canonical[2].hash()),
-            (3, wrong),
-            (5, wrong),
-            (6, wrong),
-        ]);
+        let required =
+            requiring(&[(0, wrong), (2, canonical[2].hash()), (3, wrong), (5, wrong), (6, wrong)]);
         let writer = factory.provider_rw().unwrap();
         writer.save_stage_checkpoint(StageId::Finish, StageCheckpoint::new(5)).unwrap();
         writer.commit().unwrap();
@@ -12539,9 +12506,10 @@ mod tests {
     #[tokio::test]
     async fn required_blocks_required_block_verdict_reports_drops_and_cools() {
         // `VerdictKind::RequiredBlock`, every source: the backfill declined a chunk that holds an
-        // excluded block, which is the peer's. The peer is reported, dropped as a source and cooled;
-        // the claim and head cool; the target and chunk are given up; nothing is cached as invalid.
-        // Not disconnected: the chunk is made of headers any peer may have served.
+        // excluded block, which is the peer's. The peer is reported, dropped as a source and
+        // cooled; the claim and head cool; the target and chunk are given up; nothing is
+        // cached as invalid. Not disconnected: the chunk is made of headers any peer may
+        // have served.
         let (mut driver, _recorded, far, peer) = syncing_to_a_far_head().await;
         let probe = Arc::new(CheckProbe::default());
         driver.probe = probe.clone();
@@ -12571,9 +12539,9 @@ mod tests {
     #[tokio::test]
     async fn required_blocks_reconfirm_refuses_the_target_like_a_resolution_that_found_it() {
         // `reconfirm_target`, every source: a sync target that is not the block required at its
-        // number is never sent. The target and its chunk are given up and the peer that gave it gets
-        // the treatment of `ResolveOutcome::Excluded` (`refuse_excluded_claim`): reported, dropped,
-        // cooled and disconnected, the claim and head cooling.
+        // number is never sent. The target and its chunk are given up and the peer that gave it
+        // gets the treatment of `ResolveOutcome::Excluded` (`refuse_excluded_claim`):
+        // reported, dropped, cooled and disconnected, the claim and head cooling.
         for source in SOURCES {
             let (mut driver, recorded, far, peer) = syncing_to_a_far_head().await;
             let probe = Arc::new(CheckProbe::default());
@@ -12688,12 +12656,8 @@ mod tests {
 
     /// A far-head driver with a peer that has a sync target (the chunk's), required blocks set
     /// afterwards, and the peer's check state as `on_checked` expects it.
-    async fn checked_syncing_driver() -> (
-        Driver<TestFactory, RecordingClient>,
-        Arc<CheckProbe>,
-        Vec<SealedHeader>,
-        PeerId,
-    ) {
+    async fn checked_syncing_driver(
+    ) -> (Driver<TestFactory, RecordingClient>, Arc<CheckProbe>, Vec<SealedHeader>, PeerId) {
         let (mut driver, _recorded, far, peer) = syncing_to_a_far_head().await;
         let probe = Arc::new(CheckProbe::default());
         driver.probe = probe.clone();
@@ -12706,9 +12670,9 @@ mod tests {
     #[tokio::test]
     async fn required_blocks_a_mismatch_reports_drops_cools_and_gives_its_target_up() {
         // `on_checked`, every source: a header with another hash at a required number: the peer is
-        // reported, dropped as a source, cooled and disconnected (`UselessPeer`: its own answer to a
-        // request aimed at it is the proof), and the sync target it gave is given up with its chunk
-        // and its claim and head cooled. Nothing is cached as invalid.
+        // reported, dropped as a source, cooled and disconnected (`UselessPeer`: its own answer to
+        // a request aimed at it is the proof), and the sync target it gave is given up with
+        // its chunk and its claim and head cooled. Nothing is cached as invalid.
         let (mut driver, probe, far, peer) = checked_syncing_driver().await;
         let tip = far.last().unwrap();
         let fault = CheckFault::Mismatch {
@@ -12717,9 +12681,7 @@ mod tests {
             found: B256::repeat_byte(0xbb),
         };
 
-        driver
-            .on_checked(Checked { peer, generation: 1, outcome: Err(fault) })
-            .await;
+        driver.on_checked(Checked { peer, generation: 1, outcome: Err(fault) }).await;
 
         assert_eq!(*probe.reported.lock().unwrap(), [peer]);
         assert_eq!(*probe.disconnected.lock().unwrap(), [peer]);
@@ -12745,9 +12707,7 @@ mod tests {
         driver.peer_state.peer_checks_mut().insert(peer, state);
         let fault = CheckFault::Malformed("the header served is not the one asked for");
 
-        driver
-            .on_checked(Checked { peer, generation: 1, outcome: Err(fault) })
-            .await;
+        driver.on_checked(Checked { peer, generation: 1, outcome: Err(fault) }).await;
 
         assert_eq!(*probe.reported.lock().unwrap(), [peer]);
         assert_eq!(*probe.disconnected.lock().unwrap(), [peer]);
@@ -12775,11 +12735,7 @@ mod tests {
             let start = Instant::now();
 
             driver
-                .on_checked(Checked {
-                    peer,
-                    generation: 1,
-                    outcome: Err(CheckFault::Unanswered),
-                })
+                .on_checked(Checked { peer, generation: 1, outcome: Err(CheckFault::Unanswered) })
                 .await;
 
             let state = driver.peer_state.peer_checks().get(&peer).unwrap();
@@ -12787,8 +12743,8 @@ mod tests {
             let retry_at = state.retry_at.expect("a retry time");
             assert!(retry_at >= start + wait && retry_at <= start + wait + Duration::from_secs(5));
             assert!(
-                driver.peer_state.peers().contains_key(&peer)
-                    && !driver.peer_state.is_peer_cooling(&peer)
+                driver.peer_state.peers().contains_key(&peer) &&
+                    !driver.peer_state.is_peer_cooling(&peer)
             );
             assert!(probe.reported.lock().unwrap().is_empty());
             assert!(probe.disconnected.lock().unwrap().is_empty(), "tries {tries}");
@@ -12817,9 +12773,7 @@ mod tests {
             found: B256::repeat_byte(0xbb),
         };
 
-        driver
-            .on_checked(Checked { peer, generation: 1, outcome: Err(fault) })
-            .await;
+        driver.on_checked(Checked { peer, generation: 1, outcome: Err(fault) }).await;
 
         assert_eq!(*probe.disconnected.lock().unwrap(), [peer]);
         assert_eq!(*probe.reported.lock().unwrap(), [peer]);
@@ -12931,10 +12885,11 @@ mod tests {
 
     #[tokio::test]
     async fn required_blocks_a_near_claimed_head_at_a_required_number_is_excluded_early() {
-        // `resolve_sync`, every source, and the early check against the consensus backstop: the head
-        // is compared with the required block before it is validated, so `Excluded` comes first:
-        // reported, dropped, cooled and disconnected, the claim cools; nothing is cached as
-        // invalid. The consensus rule behind it (`HeadInvalid`) is not reached.
+        // `resolve_sync`, every source, and the early check against the consensus backstop: the
+        // head is compared with the required block before it is validated, so `Excluded`
+        // comes first: reported, dropped, cooled and disconnected, the claim cools; nothing
+        // is cached as invalid. The consensus rule behind it (`HeadInvalid`) is not
+        // reached.
         for source in SOURCES {
             assert_eq!(near_claim(source).await, near_excluded(), "{source:?}");
         }
@@ -12954,14 +12909,9 @@ mod tests {
                 require(&mut driver, source, &[(fork[3].number, hash)]);
                 let local = driver.local_head().unwrap();
 
-                let near = chain::resolve_near(
-                    &driver.resolver(),
-                    &local,
-                    fork.last().unwrap(),
-                    None,
-                    10,
-                )
-                .await;
+                let near =
+                    chain::resolve_near(&driver.resolver(), &local, fork.last().unwrap(), None, 10)
+                        .await;
 
                 if excluded {
                     match near {
@@ -13007,7 +12957,8 @@ mod tests {
         }
     }
 
-    // ---- the operator's trusted peers as sync sources ---------------------------------------------
+    // ---- the operator's trusted peers as sync sources
+    // ---------------------------------------------
 
     /// The session event of `peer` whose network kind is `kind`: trusted for a peer of Reth's
     /// `--trusted-peers`.
@@ -13200,10 +13151,8 @@ mod tests {
         spec.params.checkpoint = checkpoint;
         spec.params.checkpoint_ladder = Vec::new();
         let required = RequiredBlocks::from_sources(&spec, disabled, []).unwrap().0;
-        let policy = etc_consensus::SealCheckPolicy::Sampled {
-            interval: u64::MAX,
-            full_from: u64::MAX,
-        };
+        let policy =
+            etc_consensus::SealCheckPolicy::Sampled { interval: u64::MAX, full_from: u64::MAX };
         Arc::new(EtcConsensus::with_required(Arc::new(spec), required).with_seal_policy(policy))
     }
 
@@ -13422,10 +13371,7 @@ mod tests {
 
     /// Four canonical blocks, the head paid to `head_to`, and a sibling of the head paid to
     /// `side_to` with its total difficulty and number.
-    fn full_tie(
-        head_to: Address,
-        side_to: Address,
-    ) -> (Vec<SealedHeader>, SealedHeader) {
+    fn full_tie(head_to: Address, side_to: Address) -> (Vec<SealedHeader>, SealedHeader) {
         let mut canonical = valid_chain(None, 4, STEADY_BLOCK_TIME, 0);
         canonical[3] = paid_to(&canonical[3], head_to);
         let side = valid_chain(Some(&canonical[2]), 1, STEADY_BLOCK_TIME, 1).remove(0);
@@ -13452,16 +13398,14 @@ mod tests {
     async fn at_a_full_tie_the_etherbase_block_wins() {
         // The node's own block takes the head.
         let (canonical, side) = full_tie(OTHER, ETHERBASE);
-        let ((mut driver, recorded, _outcomes), blocks) =
-            mining_driver(&canonical, [ETHERBASE]);
+        let ((mut driver, recorded, _outcomes), blocks) = mining_driver(&canonical, [ETHERBASE]);
         driver.import_local(own_block(&side)).await;
         assert_eq!(heads(&recorded), [side.hash()]);
         assert_eq!(blocks.stats(), counts(|c| c.head = 1));
 
         // So does a peer's block paid to the etherbase.
         let (canonical, side) = full_tie(OTHER, ETHERBASE);
-        let ((mut driver, recorded, _outcomes), _blocks) =
-            mining_driver(&canonical, [ETHERBASE]);
+        let ((mut driver, recorded, _outcomes), _blocks) = mining_driver(&canonical, [ETHERBASE]);
         let td = total_difficulty(&canonical);
         deliver(&mut driver, announce(PeerId::random(), &side, td)).await;
         assert_eq!(heads(&recorded), [side.hash()]);
@@ -13505,8 +13449,7 @@ mod tests {
     #[tokio::test]
     async fn a_deferred_block_that_won_a_tie_is_made_the_head() {
         let (canonical, side) = full_tie(OTHER, ETHERBASE);
-        let ((mut driver, recorded, _outcomes), _blocks) =
-            mining_driver(&canonical, [ETHERBASE]);
+        let ((mut driver, recorded, _outcomes), _blocks) = mining_driver(&canonical, [ETHERBASE]);
         let td = total_difficulty(&canonical);
         // The engine does not make it the head at once: it is deferred with its tie won.
         recorded.lock().unwrap().syncing.insert(side.hash());
@@ -13524,8 +13467,7 @@ mod tests {
     async fn a_deferred_tie_against_another_head_follows_the_tie_rule() {
         // Deferred while the head's total difficulty was unknown, it meets a local author's head.
         let (canonical, side) = full_tie(ETHERBASE, OTHER);
-        let ((mut driver, recorded, _outcomes), _blocks) =
-            mining_driver(&canonical, [ETHERBASE]);
+        let ((mut driver, recorded, _outcomes), _blocks) = mining_driver(&canonical, [ETHERBASE]);
         *driver.live.coin_mut() = Box::new(|| true);
         let td = total_difficulty(&canonical);
         let tie = (side.hash(), td, side.number);
@@ -13539,9 +13481,8 @@ mod tests {
         let ((mut driver, recorded, _outcomes), _blocks) = mining_driver(&canonical, None);
         let tosses = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counted = tosses.clone();
-        *driver.live.coin_mut() = Box::new(move || {
-            counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0
-        });
+        *driver.live.coin_mut() =
+            Box::new(move || counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0);
         recorded.lock().unwrap().syncing.insert(side.hash());
         let tie = (side.hash(), td, side.number);
         driver.live.defer(true, tie, (Some(OTHER), None));
@@ -13573,8 +13514,7 @@ mod tests {
     async fn at_a_full_tie_an_etherbase_incumbent_stays() {
         // Against a peer's block paid to another address.
         let (canonical, side) = full_tie(ETHERBASE, OTHER);
-        let ((mut driver, recorded, _outcomes), blocks) =
-            mining_driver(&canonical, [ETHERBASE]);
+        let ((mut driver, recorded, _outcomes), blocks) = mining_driver(&canonical, [ETHERBASE]);
         let td = total_difficulty(&canonical);
         deliver(&mut driver, announce(PeerId::random(), &side, td)).await;
         assert_eq!(recorded.lock().unwrap().payloads, [side.hash()]);
@@ -13664,8 +13604,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_local_block_outside_the_window_is_decided_like_a_peer_block_without_peer_bookkeeping()
-    {
+    async fn a_local_block_outside_the_window_is_decided_like_a_peer_block_without_peer_bookkeeping(
+    ) {
         let canonical = valid_chain(None, 4, STEADY_BLOCK_TIME, 0);
         let ((mut driver, recorded, mut outcomes), blocks) =
             local_driver(&canonical, B256Set::default());
@@ -13707,8 +13647,7 @@ mod tests {
         assert_eq!(blocks.stats(), counts(|c| c.failed = 1));
 
         // A transient answer would postpone a peer's block; the node's own is dropped.
-        let ((mut driver, _, mut outcomes), blocks) =
-            local_driver(&canonical, B256Set::default());
+        let ((mut driver, _, mut outcomes), blocks) = local_driver(&canonical, B256Set::default());
         let transient = EtcConsensusError::UncleAncestorsUnavailable {
             block: child.hash(),
             missing: child.parent_hash,
@@ -13748,7 +13687,10 @@ mod tests {
         driver.import_local(own_block(&orphan(&canonical, 1))).await;
 
         assert!(recorded.lock().unwrap().payloads.is_empty());
-        assert!(driver.fetch_state.fetches().is_empty(), "ancestors of the node's own block were fetched");
+        assert!(
+            driver.fetch_state.fetches().is_empty(),
+            "ancestors of the node's own block were fetched"
+        );
         assert!(announcements(&mut outcomes).is_empty());
         assert_eq!(blocks.stats(), counts(|c| c.missing_parent = 1));
     }

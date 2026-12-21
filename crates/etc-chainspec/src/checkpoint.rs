@@ -94,7 +94,8 @@ pub(crate) fn parse_checkpoint(json: &str) -> eyre::Result<Option<Checkpoint>> {
 ///
 /// # Panics
 ///
-/// When the file is malformed; the unit tests parse both embedded files, so a release cannot ship one.
+/// When the file is malformed; the unit tests parse both embedded files, so a release cannot ship
+/// one.
 pub(crate) fn built_in(network: &str, json: &str) -> Option<(u64, B256)> {
     parse_built_in(network, json).map(|checkpoint| checkpoint.block)
 }
@@ -256,7 +257,11 @@ mod tests {
         {
             let parsed = parse_checkpoint(json)
                 .unwrap_or_else(|err| panic!("res/checkpoint/{name}.json is malformed: {err}"));
-            assert_eq!(spec.checkpoint(), parsed.as_ref().map(|checkpoint| checkpoint.block), "{name}");
+            assert_eq!(
+                spec.checkpoint(),
+                parsed.as_ref().map(|checkpoint| checkpoint.block),
+                "{name}"
+            );
             assert_eq!(
                 spec.params.checkpoint_ladder,
                 parsed.as_ref().map(|checkpoint| checkpoint.ladder.clone()).unwrap_or_default(),

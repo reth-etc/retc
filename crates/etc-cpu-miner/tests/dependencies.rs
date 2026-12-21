@@ -10,7 +10,8 @@ fn workspace_dependencies(manifest: &str) -> BTreeSet<String> {
         let line = line.split('#').next().unwrap_or("").trim();
         if let Some(header) = line.strip_prefix('[') {
             let header = header.trim_end_matches(']').trim();
-            let segments: Vec<&str> = header.split('.').map(|s| s.trim().trim_matches('"')).collect();
+            let segments: Vec<&str> =
+                header.split('.').map(|s| s.trim().trim_matches('"')).collect();
             let section = segments.iter().position(|s| s.ends_with("dependencies"));
             in_deps = section.is_some();
             // `[dependencies.etc-node]` names the crate in the header itself.

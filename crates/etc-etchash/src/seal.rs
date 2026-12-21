@@ -19,10 +19,10 @@ pub fn difficulty_to_target(difficulty: U256) -> U256 {
 /// The yellow-paper check `result * difficulty <= 2^256`, computed without division so the
 /// boundary is exact (the product is exactly `2^256` only for two powers of two).
 pub const fn meets_target(result: U256, difficulty: U256) -> bool {
-    result.checked_mul(difficulty).is_some()
-        || (result.is_power_of_two()
-            && difficulty.is_power_of_two()
-            && result.trailing_zeros() + difficulty.trailing_zeros() == 256)
+    result.checked_mul(difficulty).is_some() ||
+        (result.is_power_of_two() &&
+            difficulty.is_power_of_two() &&
+            result.trailing_zeros() + difficulty.trailing_zeros() == 256)
 }
 
 /// Checks a hashimoto evaluation of `header` (its `mix_hash` and `result`) against the header:
@@ -44,20 +44,20 @@ pub fn check_seal(header: &Header, mix_hash: B256, result: B256) -> Result<(), S
 /// fee is encoded when present, for test chains that enable EIP-1559.
 pub fn seal_hash(header: &Header) -> B256 {
     let base_fee_len = header.base_fee_per_gas.map_or(0, |fee| fee.length());
-    let payload_length = header.parent_hash.length()
-        + header.ommers_hash.length()
-        + header.beneficiary.length()
-        + header.state_root.length()
-        + header.transactions_root.length()
-        + header.receipts_root.length()
-        + header.logs_bloom.length()
-        + header.difficulty.length()
-        + header.number.length()
-        + header.gas_limit.length()
-        + header.gas_used.length()
-        + header.timestamp.length()
-        + header.extra_data.length()
-        + base_fee_len;
+    let payload_length = header.parent_hash.length() +
+        header.ommers_hash.length() +
+        header.beneficiary.length() +
+        header.state_root.length() +
+        header.transactions_root.length() +
+        header.receipts_root.length() +
+        header.logs_bloom.length() +
+        header.difficulty.length() +
+        header.number.length() +
+        header.gas_limit.length() +
+        header.gas_used.length() +
+        header.timestamp.length() +
+        header.extra_data.length() +
+        base_fee_len;
 
     let mut buf = Vec::with_capacity(payload_length + 3);
     alloy_rlp::Header { list: true, payload_length }.encode(&mut buf);

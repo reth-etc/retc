@@ -80,9 +80,9 @@ fn run_fork(test: &TransactionTest, fork: Fork, expected: &Expected) -> Result<(
     match exec::expect(outcome, expected.exception.as_deref()).map_err(|err| err.to_string())? {
         Some(transaction) => check_valid(network, &transaction, expected),
         // A refused transaction has no hash, sender or intrinsic gas.
-        None if expected.hash.is_none()
-            && expected.sender.is_none()
-            && expected.intrinsic_gas.is_zero() =>
+        None if expected.hash.is_none() &&
+            expected.sender.is_none() &&
+            expected.intrinsic_gas.is_zero() =>
         {
             Ok(())
         }

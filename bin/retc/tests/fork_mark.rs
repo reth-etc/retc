@@ -3,7 +3,11 @@
 //! and the node starts. Design: `docs/architecture/sync.md`, "Clearing an unreadable fork mark".
 
 use reth_db::{
-    init_db, mdbx::DatabaseArguments, tables, transaction::{DbTx, DbTxMut}, ClientVersion, Database,
+    init_db,
+    mdbx::DatabaseArguments,
+    tables,
+    transaction::{DbTx, DbTxMut},
+    ClientVersion, Database,
 };
 use std::{
     io::{BufRead, BufReader, Write},
@@ -108,8 +112,8 @@ fn watch(mut child: Child, needle: Option<&str>) -> Option<(String, Option<i32>)
 }
 
 fn put_mark(dir: &Path, bytes: Vec<u8>) {
-    let db = init_db(dir.join("data/db"), DatabaseArguments::new(ClientVersion::default()))
-        .unwrap();
+    let db =
+        init_db(dir.join("data/db"), DatabaseArguments::new(ClientVersion::default())).unwrap();
     let tx = db.tx_mut().unwrap();
     tx.put::<tables::Metadata>(KEY.to_string(), bytes).unwrap();
     tx.commit().unwrap();

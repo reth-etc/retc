@@ -1,21 +1,24 @@
 //! The sync cycle: target selection, resolution, chunk coordination with the link, forkchoice
 //! updates to the target and backfill verdicts; design in `docs/architecture/sync.md`.
 
-use super::chain::{self, ChainProbe, Far, ProbeFault, FUTURE_HEAD_MARGIN};
-use super::condemned::{Walk, WalkEnd};
-use crate::report::{fmt_int, short_hash};
-use super::live::RejectReason;
-use super::origin::Origin;
-use super::peers::PeerHead;
-use super::rivals::{self, Rival, MAX_RIVALS};
 use super::{
-    blocking, forkchoice_state, is_better_head, local_head_of, spawn_work, Driver, SyncProvider,
-    FETCH_TIMEOUT, TICK,
+    blocking,
+    chain::{self, ChainProbe, Far, ProbeFault, FUTURE_HEAD_MARGIN},
+    condemned::{Walk, WalkEnd},
+    forkchoice_state, is_better_head,
+    live::RejectReason,
+    local_head_of,
+    origin::Origin,
+    peers::PeerHead,
+    rivals::{self, Rival, MAX_RIVALS},
+    spawn_work, Driver, SyncProvider, FETCH_TIMEOUT, TICK,
 };
-use crate::report::{SyncViewTx, TargetView};
-use crate::link::{
-    is_far, min_chunk, unix_now, Chunk, DriverEnd, Verdict, VerdictKind, CHUNK, FORK_VERIFY_DEPTH,
-    MAX_FORK_DEPTH,
+use crate::{
+    link::{
+        is_far, min_chunk, unix_now, Chunk, DriverEnd, Verdict, VerdictKind, CHUNK,
+        FORK_VERIFY_DEPTH, MAX_FORK_DEPTH,
+    },
+    report::{fmt_int, short_hash, SyncViewTx, TargetView},
 };
 use alloy_consensus::Header;
 use alloy_eips::merge::ALLOWED_FUTURE_BLOCK_TIME_SECONDS;
@@ -151,7 +154,8 @@ pub(super) struct SyncTarget {
     /// The best block number at the last observation (the one that was set with the target, or
     /// the last tick), see [`SYNC_TARGET_STALL`].
     pub(super) best: u64,
-    /// When `best` was last seen to increase, or a backfill run was active (or the target was set).
+    /// When `best` was last seen to increase, or a backfill run was active (or the target was
+    /// set).
     pub(super) progress_at: Instant,
     /// The walked chain of a near head, which gives the valid end of the walk when the engine
     /// condemns one of its blocks ([`super::condemned::Condemned`]); `None` for a far head and
@@ -220,8 +224,8 @@ pub(super) enum Weighing {
     /// No walk: the parent's total difficulty was known and this header, the claimed head, obeys
     /// the parent rules. It is weighed by its real total difficulty.
     Parent(Box<SealedHeader>),
-    /// What the walk proved about the claimed head ([`chain::resolve_near`], or the far path), with
-    /// the walk of a near head it proved.
+    /// What the walk proved about the claimed head ([`chain::resolve_near`], or the far path),
+    /// with the walk of a near head it proved.
     Walked(Descent, Option<Arc<Walk>>),
     /// A far claim's verified chunk, whose tip is the target: offered in the link only if the
     /// target is accepted ([`Driver::on_head_resolved`]) and dropped otherwise.
@@ -386,7 +390,8 @@ pub(super) struct SyncState {
     /// Heads no peer served, with when they may be tried again, see [`UNAVAILABLE_COOLDOWN`].
     unavailable: B256Map<Instant>,
     /// Of the heads in `unavailable` because a run stalled, the peers that stalled on them: only
-    /// their claims stay cooled, another peer's claim of the head is tried (it may serve the bodies).
+    /// their claims stay cooled, another peer's claim of the head is tried (it may serve the
+    /// bodies).
     stalled_by: B256Map<Vec<PeerId>>,
     /// Whether [`Driver::catch_up_target`] picks a random eligible candidate instead of the one
     /// claiming the most work: set when the resolution before produced no target, so whoever
@@ -394,10 +399,12 @@ pub(super) struct SyncState {
     random_next: bool,
     /// The peer that gave the chunk the sync target just finished, until the next resolution
     /// starts: that resolution is of another peer's claim while one is eligible, so one peer is
-    /// not the only voice chunk after chunk (`docs/architecture/sync.md`, "Keeping the sync going").
+    /// not the only voice chunk after chunk (`docs/architecture/sync.md`, "Keeping the sync
+    /// going").
     avoid: Option<PeerId>,
-    /// Whether a chunk tip was reached and the claim's next chunk not yet resolved: the phase stays
-    /// `Syncing` meanwhile, since the head between chunks is stale ([`Driver::publish_sync_phase`]).
+    /// Whether a chunk tip was reached and the claim's next chunk not yet resolved: the phase
+    /// stays `Syncing` meanwhile, since the head between chunks is stale
+    /// ([`Driver::publish_sync_phase`]).
     between_chunks: bool,
     /// Picks the index of the candidate when `random_next` says so: random in production
     /// ([`unpredictable_index`]), injected by tests.
@@ -433,7 +440,8 @@ pub(super) struct SyncState {
     /// them out for that claim's later chunks, so a dissent that costs nothing is not repeated.
     failed_dissent: Option<(B256, Vec<PeerId>)>,
     /// The walked head the engine last answered `INVALID` before its record named a block of the
-    /// walk, and when: the target is kept for a [`TICK`] meanwhile ([`Driver::awaits_the_record`]).
+    /// walk, and when: the target is kept for a [`TICK`] meanwhile
+    /// ([`Driver::awaits_the_record`]).
     invalid_answered: Option<(B256, Instant)>,
 }
 
@@ -566,8 +574,8 @@ impl SyncState {
         self.stalled_by.retain(|hash, _| self.unavailable.get(hash).is_some_and(|t| *t > now));
         for hash in [claim, head] {
             // A hash already cooling for every peer stays so.
-            let for_all = self.unavailable.get(&hash).is_some_and(|until| *until > now)
-                && !self.stalled_by.contains_key(&hash);
+            let for_all = self.unavailable.get(&hash).is_some_and(|until| *until > now) &&
+                !self.stalled_by.contains_key(&hash);
             self.extend_unavailable(hash, length);
             if for_all {
                 continue;
@@ -596,7 +604,8 @@ impl SyncState {
     fn extend_unavailable(&mut self, hash: B256, length: Duration) {
         let now = Instant::now();
         self.unavailable.retain(|_, until| *until > now);
-        let until = self.unavailable.get(&hash).map_or(now + length, |old| (*old).max(now + length));
+        let until =
+            self.unavailable.get(&hash).map_or(now + length, |old| (*old).max(now + length));
         self.unavailable.insert(hash, until);
     }
 }
@@ -629,18 +638,17 @@ where
         self.drop_orphan_chunk();
         match self.catch_up_target() {
             Ok(Some((peer, head))) => {
-                let syncing_to_it = self
-                    .sync
-                    .sync_target
-                    .as_ref()
-                    .is_some_and(|target| target.head == head.hash || target.claim == head.hash);
+                let syncing_to_it =
+                    self.sync.sync_target.as_ref().is_some_and(|target| {
+                        target.head == head.hash || target.claim == head.hash
+                    });
                 let has_chunk =
                     self.sync.sync_target.as_ref().is_some_and(|target| target.has_chunk);
-                if !syncing_to_it
-                    && !has_chunk
-                    && self.sync.resolving.is_none()
-                    && self.backfill_idle()
-                    && self.link.chunk_tip().is_none()
+                if !syncing_to_it &&
+                    !has_chunk &&
+                    self.sync.resolving.is_none() &&
+                    self.backfill_idle() &&
+                    self.link.chunk_tip().is_none()
                 {
                     self.start_resolution(SyncRequest { peer, hash: head.hash, td: head.td });
                 }
@@ -655,11 +663,11 @@ where
     /// Ends the wait for a claim's next chunk when nothing is left to resolve: no backfill, no
     /// chunk and no eligible claim while the head's total difficulty is indexed.
     fn end_between_chunks(&mut self) {
-        if !self.sync.between_chunks
-            || self.sync.sync_target.is_some()
-            || !self.backfill_idle()
-            || self.link.chunk_tip().is_some()
-            || !matches!(self.local_head_td(), Ok((_, Some(_))))
+        if !self.sync.between_chunks ||
+            self.sync.sync_target.is_some() ||
+            !self.backfill_idle() ||
+            self.link.chunk_tip().is_some() ||
+            !matches!(self.local_head_td(), Ok((_, Some(_))))
         {
             return;
         }
@@ -672,10 +680,10 @@ where
     /// gossip at an equal head.
     fn note_caught_up(&self) {
         let peers = self.peer_state.peers();
-        if !peers.is_empty()
-            && self.backfill_idle()
-            && let Ok((_, Some(head_td))) = self.local_head_td()
-            && peers.values().all(|peer| peer.td <= head_td)
+        if !peers.is_empty() &&
+            self.backfill_idle() &&
+            let Ok((_, Some(head_td))) = self.local_head_td() &&
+            peers.values().all(|peer| peer.td <= head_td)
         {
             (self.caught_up)();
         }
@@ -707,8 +715,8 @@ where
     /// megabytes) would stop the far sync for good.
     pub(super) fn drop_orphan_chunk(&self) {
         let Some(tip) = self.link.chunk_tip() else { return };
-        if self.link.is_active()
-            || self.sync.sync_target.as_ref().is_some_and(|target| target.head == tip)
+        if self.link.is_active() ||
+            self.sync.sync_target.as_ref().is_some_and(|target| target.head == tip)
         {
             return;
         }
@@ -786,8 +794,8 @@ where
             .filter(|(id, _)| !self.sync.dissent_failed(&request.hash, id))
             .filter(|(id, _)| self.needed_checks(id).is_none())
             .filter(|(id, peer)| {
-                self.is_claimable(&peer.hash, id, now)
-                    && self.has_block(peer.hash).is_ok_and(|held| !held)
+                self.is_claimable(&peer.hash, id, now) &&
+                    self.has_block(peer.hash).is_ok_and(|held| !held)
             })
             .map(|(&peer, best)| Rival {
                 request: SyncRequest { peer, hash: best.hash, td: best.td },
@@ -832,19 +840,16 @@ where
             .filter(|(id, _)| !self.peer_state.is_peer_cooling(id))
             .filter(|(id, _)| self.needed_checks(id).is_none())
             .filter(|(_, peer)| {
-                self.sync.sync_target
-                    .as_ref()
-                    .is_none_or(|target| {
-                        peer.hash == target.head
-                            || peer.hash == target.claim
-                            || peer.td > target.claim_td
-                    })
+                self.sync.sync_target.as_ref().is_none_or(|target| {
+                    peer.hash == target.head ||
+                        peer.hash == target.claim ||
+                        peer.td > target.claim_td
+                })
             })
             .collect();
         // Trusted peers first, each group by claimed work, highest first.
-        candidates.sort_by_key(|(id, peer)| {
-            (Reverse(self.peer_state.is_trusted(id)), Reverse(peer.td))
-        });
+        candidates
+            .sort_by_key(|(id, peer)| (Reverse(self.peer_state.is_trusted(id)), Reverse(peer.td)));
         // The best acceptable claim, or a random acceptable one when the resolution before produced
         // no target or after a chunk (`SyncState::avoid`): claiming the most work costs a liar
         // nothing.
@@ -852,9 +857,9 @@ where
         let mut eligible = Vec::new();
         for (&peer, &best) in candidates {
             // A queued block is imported by its own tick: its hash is not resolved meanwhile.
-            if self.is_claimable(&best.hash, &peer, Instant::now())
-                && !self.live.is_queued(&best.hash)
-                && !self.has_block(best.hash)?
+            if self.is_claimable(&best.hash, &peer, Instant::now()) &&
+                !self.live.is_queued(&best.hash) &&
+                !self.has_block(best.hash)?
             {
                 eligible.push((peer, best));
                 if !spread {
@@ -865,8 +870,8 @@ where
         if eligible.iter().any(|(peer, _)| self.peer_state.is_trusted(peer)) {
             eligible.retain(|(peer, _)| self.peer_state.is_trusted(peer));
         }
-        if let Some(avoided) = self.sync.avoid
-            && eligible.iter().any(|(peer, _)| *peer != avoided)
+        if let Some(avoided) = self.sync.avoid &&
+            eligible.iter().any(|(peer, _)| *peer != avoided)
         {
             eligible.retain(|(peer, _)| *peer != avoided);
         }
@@ -911,8 +916,8 @@ where
         let SyncRequest { peer, hash, td } = request;
         // A claim that came to a target tells how far above the built-in checkpoint the network
         // is: warn the operator when the release's checkpoint is old.
-        if matches!(outcome, ResolveOutcome::Target { .. })
-            && let Some((_, number)) = self.view.get().claim.filter(|(claim, _)| *claim == hash)
+        if matches!(outcome, ResolveOutcome::Target { .. }) &&
+            let Some((_, number)) = self.view.get().claim.filter(|(claim, _)| *claim == hash)
         {
             self.note_claimed_head(number);
         }
@@ -997,7 +1002,8 @@ where
                 // The claimant chose a deep attachment and its own chain failed the walk: it rests
                 // for an hour and is not walked below the verify depth again this session; one that
                 // showed an ancestor its chain does not pass through is also dropped as a source
-                // (reported). The claim rests for the usual time only: other peers claim the same head.
+                // (reported). The claim rests for the usual time only: other peers claim the same
+                // head.
                 warn!(target: "etc::driver", %peer, %claim, why, misled, "the walk of a deep fork the best peer showed failed on its chain; resting the peer");
                 if misled {
                     self.peer_state.remove_peer(&peer);
@@ -1299,9 +1305,9 @@ where
     pub(super) fn publish_sync_phase(&self) {
         if let Some(local) = &self.local {
             local.follow_sync(
-                self.sync.resolving.is_some()
-                    || self.sync.sync_target.is_some()
-                    || self.sync.between_chunks,
+                self.sync.resolving.is_some() ||
+                    self.sync.sync_target.is_some() ||
+                    self.sync.between_chunks,
             );
         }
     }
@@ -1454,7 +1460,11 @@ where
                 {
                     let blocks = target.head_number.saturating_sub(self.sync.chunk_from);
                     let took = self.sync.chunk_started.map_or_else(String::new, |started| {
-                        format!(" | {} blocks in {:.1}s", fmt_int(blocks), started.elapsed().as_secs_f64())
+                        format!(
+                            " | {} blocks in {:.1}s",
+                            fmt_int(blocks),
+                            started.elapsed().as_secs_f64()
+                        )
                     });
                     info!(
                         target: "etc::sync",
@@ -1585,16 +1595,16 @@ where
             // A run stalled after its target was given up (its source disconnected before
             // `BACKFILL_STALL`, say): the same treatment, or the source would claim the same head
             // again, be picked again and withhold the same body again.
-            if let VerdictKind::Stalled { block } = kind
-                && let Some(ClearedTarget { head, claim, peer }) = self.sync.take_cleared(target)
+            if let VerdictKind::Stalled { block } = kind &&
+                let Some(ClearedTarget { head, claim, peer }) = self.sync.take_cleared(target)
             {
                 warn!(target: "etc::driver", %peer, %head, block, "the backfill stalled for a sync target already given up: nobody served the bodies from block {block} on; the claim and the peer are left alone for an hour");
                 self.sync.cool_down_stalled(claim, head, peer, STALLED_COOLDOWN);
                 self.peer_state.cooldown_peer_for(peer, STALLED_COOLDOWN);
                 return;
             }
-            if let VerdictKind::Unwound { bad_block } = kind
-                && let Some(ClearedTarget { head, claim, peer }) = self.sync.take_cleared(target)
+            if let VerdictKind::Unwound { bad_block } = kind &&
+                let Some(ClearedTarget { head, claim, peer }) = self.sync.take_cleared(target)
             {
                 warn!(target: "etc::driver", %peer, %head, %bad_block, "the backfill met an invalid block on the way to a sync target already given up");
                 self.give_up_unwound(peer, claim, head, bad_block);
@@ -1815,13 +1825,12 @@ where
     // A head that is not the required block at its number is refused before anything else: no
     // seal, no walk.
     if let Some(required) = resolver.link.required().excludes(header.number, header.hash()) {
-        let outcome =
-            ResolveOutcome::Excluded {
-                number: header.number,
-                required,
-                found: header.hash(),
-                directed: true,
-            };
+        let outcome = ResolveOutcome::Excluded {
+            number: header.number,
+            required,
+            found: header.hash(),
+            directed: true,
+        };
         return resolved(outcome);
     }
     let local = match local_head_of(provider) {
@@ -1887,8 +1896,8 @@ where
     // a deliberate exception to "a number chosen by a peer never selects an epoch"
     // (`docs/architecture/sync.md`, "Near deep forks"): the number is confined near the local
     // head, so the epoch is one tip following builds anyway, and a forged head costs one seal.
-    let in_seal_window = header.number >= local.number.saturating_sub(MAX_UNCLE_DEPTH)
-        && !is_far(local.number, header.number, backfill_threshold);
+    let in_seal_window = header.number >= local.number.saturating_sub(MAX_UNCLE_DEPTH) &&
+        !is_far(local.number, header.number, backfill_threshold);
     if in_seal_window {
         match validate_header_blocking(executor, consensus, &header).await {
             Some(Ok(())) => {}

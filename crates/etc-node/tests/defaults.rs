@@ -151,11 +151,8 @@ fn full_and_minimal_keep_the_history_of_a_reorg_of_the_verify_depth() {
         assert_eq!(minimal.segments.bodies_history, distance);
         assert_eq!(minimal.segments.transaction_lookup, Some(PruneMode::Full));
         // An explicit flag overrides the preset.
-        let args = PruningArgs {
-            full: true,
-            receipts_distance: Some(100_000),
-            ..Default::default()
-        };
+        let args =
+            PruningArgs { full: true, receipts_distance: Some(100_000), ..Default::default() };
         let config = args.prune_config(spec).unwrap();
         assert_eq!(config.segments.receipts, Some(PruneMode::Distance(100_000)));
         assert_eq!(config.segments.account_history, distance);

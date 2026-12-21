@@ -79,8 +79,8 @@ where
     /// The run loop: ends when the network manager drops its sender.
     pub async fn run(mut self) {
         while let Some(request) = self.incoming.recv().await {
-            if let Some(request) = self.serve(request)
-                && self.inner.send(request).await.is_err()
+            if let Some(request) = self.serve(request) &&
+                self.inner.send(request).await.is_err()
             {
                 return;
             }
@@ -109,8 +109,8 @@ where
                 if request.skip == 0 && matches!(request.direction, HeadersDirection::Falling) {
                     let mut size = headers[0].length();
                     let mut parent = first.header().parent_hash;
-                    while headers.len() < (request.limit as usize).min(MAX_SERVE)
-                        && size <= SOFT_RESPONSE_LIMIT
+                    while headers.len() < (request.limit as usize).min(MAX_SERVE) &&
+                        size <= SOFT_RESPONSE_LIMIT
                     {
                         let header = match self.side.get(parent) {
                             Some(block) => block.header().clone(),

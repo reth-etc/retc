@@ -7,6 +7,7 @@
 //! on the parent's state, executed with the node's own EVM configuration so the state root carries
 //! the ECIP-1017 reward, with the difficulty the ETC formula requires.
 
+use crate::teardown::Teardown;
 use alloy_chains::Chain;
 use alloy_consensus::{
     Header, SignableTransaction, TxEip1559, TxEip2930, TxLegacy, EMPTY_OMMER_ROOT_HASH,
@@ -35,36 +36,37 @@ use etc_sync::{
     link::{LinkRegistry, Verdict, VerdictKind},
 };
 use eyre::{ensure, eyre};
+use reth_chainspec::EthChainSpec;
+use reth_cli_commands::import_core::{ImportConfig, ImportResult};
+use reth_db::{mdbx::DatabaseArguments, open_db, DatabaseEnv};
 use reth_e2e_test_utils::{
-    transaction::TransactionTestContext, wait::poll_until, wallet::test_signer, E2ETestSetupBuilder,
-    NodeHelperType,
+    transaction::TransactionTestContext, wait::poll_until, wallet::test_signer,
+    E2ETestSetupBuilder, NodeHelperType,
 };
 use reth_ethereum_primitives::{Block, BlockBody};
-use reth_cli_commands::import_core::{ImportConfig, ImportResult};
-use reth_chainspec::EthChainSpec;
 use reth_evm::{database::StateProviderDatabase, execute::Executor, ConfigureEvm};
-use reth_node_core::args::RpcServerArgs;
 use reth_network::{
     types::{NewBlock, PeerKind},
     NetworkSyncUpdater, Peers, PeersInfo, SyncState,
 };
-use reth_primitives_traits::{RecoveredBlock, SealedBlock, SealedHeader};
-use reth_db::{mdbx::DatabaseArguments, open_db, DatabaseEnv};
 use reth_node_api::NodeTypesWithDBAdapter;
-use reth_node_core::dirs::{ChainPath, DataDirPath};
+use reth_node_core::{
+    args::RpcServerArgs,
+    dirs::{ChainPath, DataDirPath},
+};
+use reth_primitives_traits::{RecoveredBlock, SealedBlock, SealedHeader};
 use reth_provider::{
     providers::{ProviderFactoryBuilder, ReadOnlyConfig, RocksDBProvider, StaticFileProvider},
+    test_utils::create_test_provider_factory_with_node_types,
     BlockIdReader, BlockNumReader, BlockReaderIdExt, DBProvider, DatabaseProviderFactory,
     EvmStateProviderAdapter, HeaderProvider, MetadataProvider, MetadataWriter, ProviderFactory,
     StageCheckpointReader, StateProvider, StateProviderFactory, StaticFileProviderFactory,
     StaticFileSegment, StorageSettingsCache,
 };
-use reth_trie::verify::Output as TrieOutput;
-use reth_trie_db::DatabaseVerifier;
-use reth_provider::test_utils::create_test_provider_factory_with_node_types;
 use reth_stages_types::StageId;
 use reth_transaction_pool::TransactionPool;
-use crate::teardown::Teardown;
+use reth_trie::verify::Output as TrieOutput;
+use reth_trie_db::DatabaseVerifier;
 use std::{
     collections::HashMap,
     net::SocketAddr,
@@ -142,8 +144,7 @@ fn chain_spec_with(blocks: EtcForkBlocks) -> Arc<EtcChainSpec> {
         .with_gas_limit(8_000_000)
         .with_timestamp(1_700_000_000);
     genesis.config.chain_id = chain_id;
-    let params =
-        EtcParams {
+    let params = EtcParams {
         network_id: chain_id + 1,
         ecip1017_era_rounds: 5_000_000,
         ..Default::default()
@@ -297,10 +298,7 @@ async fn assert_finality_stays_at_genesis(node: &Node, genesis: &SealedHeader) -
 /// Two connected-later nodes, `retc`'s way: the driver and the backfill of each find each other
 /// through the registry, the backfill writes chunks of `BACKFILL_CHUNK` headers, and the engine's
 /// backfill run threshold is the one `retc`'s main sets.
-async fn launch_pair(
-    probe: &BackfillProbe,
-    links: &LinkRegistry,
-) -> eyre::Result<(Node, Node)> {
+async fn launch_pair(probe: &BackfillProbe, links: &LinkRegistry) -> eyre::Result<(Node, Node)> {
     launch_pair_with(probe, links, DriverConfig::default()).await
 }
 
@@ -373,8 +371,7 @@ async fn launch_nodes_stalling(
     stall: Duration,
 ) -> eyre::Result<(Node, Node)> {
     let mut nodes =
-        launch_many(2, chain, probe, registry, config, sub_chunk, restartable, hold, stall)
-            .await?;
+        launch_many(2, chain, probe, registry, config, sub_chunk, restartable, hold, stall).await?;
     let follower = nodes.pop().unwrap();
     let source = nodes.pop().unwrap();
     Ok((source, follower))
@@ -443,7 +440,11 @@ async fn launch_lax(
     let mut setup = E2ETestSetupBuilder::<EtcNode>::new(count, chain)
         .with_node(move |index| {
             let node = node_parts(&DriverConfig::default()).node;
-            if lax.contains(&index) { node.without_content_rules() } else { node }
+            if lax.contains(&index) {
+                node.without_content_rules()
+            } else {
+                node
+            }
         })
         .with_backfill(move |node_config| {
             let etl_dir = node_config.datadir().data_dir().join("etl-tmp");
@@ -531,7 +532,8 @@ async fn a_far_chain_is_synced_one_chunk_per_backfill() -> eyre::Result<()> {
     let probe = BackfillProbe::default();
     let links = LinkRegistry::default();
     let (mut source, mut follower) =
-        launch_pair_with(&probe, &links, DriverConfig { chunk: CHUNK, ..Default::default() }).await?;
+        launch_pair_with(&probe, &links, DriverConfig { chunk: CHUNK, ..Default::default() })
+            .await?;
     let _teardown = Teardown::of([&source, &follower]);
     let (head, total_difficulty) = build_chain(&source, BLOCKS).await?;
     assert_eq!(wait_for_total_difficulty(&source, head.hash()).await?, total_difficulty);
@@ -594,7 +596,8 @@ async fn a_head_reached_through_a_backfill_is_advertised() -> eyre::Result<()> {
     let probe = BackfillProbe::default();
     let links = LinkRegistry::default();
     let (mut source, mut follower) =
-        launch_pair_with(&probe, &links, DriverConfig { chunk: CHUNK, ..Default::default() }).await?;
+        launch_pair_with(&probe, &links, DriverConfig { chunk: CHUNK, ..Default::default() })
+            .await?;
     let _teardown = Teardown::of([&source, &follower]);
     let (head, _) = build_chain(&source, CHUNK).await?;
     wait_for_advertised_head(&source, head.hash()).await?;
@@ -615,9 +618,18 @@ async fn a_head_reached_through_a_catch_up_is_announced_to_a_lagging_peer() -> e
     let registry: Registry = Arc::new(Mutex::new(LinkRegistry::default()));
     let (chain, hold) = (chain_spec(), ForkHold::default());
     let config = DriverConfig::default();
-    let mut nodes =
-        launch_many(3, chain, &probe, registry, config, BACKFILL_CHUNK, false, hold, BACKFILL_STALL)
-            .await?;
+    let mut nodes = launch_many(
+        3,
+        chain,
+        &probe,
+        registry,
+        config,
+        BACKFILL_CHUNK,
+        false,
+        hold,
+        BACKFILL_STALL,
+    )
+    .await?;
     let (mut lagging, mut follower, mut source) =
         (nodes.pop().unwrap(), nodes.pop().unwrap(), nodes.pop().unwrap());
     let _teardown = Teardown::of([&lagging, &follower, &source]);
@@ -635,12 +647,12 @@ async fn a_head_reached_through_a_catch_up_is_announced_to_a_lagging_peer() -> e
 /// only by the engine tree) by hash, and gets its header and body, as from the reference client.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_side_block_the_engine_holds_is_served_to_a_peer_by_hash() -> eyre::Result<()> {
+    use reth_network::types::HeadersDirection;
     use reth_network_api::BlockDownloaderProvider;
     use reth_network_p2p::{
         bodies::client::BodiesClient,
         headers::client::{HeadersClient, HeadersRequest},
     };
-    use reth_network::types::HeadersDirection;
     reth_tracing::init_test_tracing();
     let links = LinkRegistry::default();
     let (mut source, mut follower) = launch_pair(&BackfillProbe::default(), &links).await?;
@@ -698,9 +710,9 @@ where
         match Box::pin(scenario()).await {
             Err(err) => {
                 let text = format!("{err:#}");
-                if attempt < ATTEMPTS
-                    && text.contains("loaded from disk is not valid")
-                    && text.contains("SYNCING")
+                if attempt < ATTEMPTS &&
+                    text.contains("loaded from disk is not valid") &&
+                    text.contains("SYNCING")
                 {
                     eprintln!("retry {attempt}/{ATTEMPTS} of the restart scenario: {text}");
                     continue;
@@ -770,7 +782,8 @@ async fn far_chain_survives_a_restart_between_chunks_once() -> eyre::Result<()> 
 /// backfill: the driver connects the blocks itself (and weighs them), and the backfill, which
 /// Retc's threshold keeps for what is beyond 1,024 blocks, never starts.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_head_within_the_backfill_threshold_is_followed_live_without_a_backfill() -> eyre::Result<()> {
+async fn a_head_within_the_backfill_threshold_is_followed_live_without_a_backfill(
+) -> eyre::Result<()> {
     reth_tracing::init_test_tracing();
     let probe = BackfillProbe::default();
     let links = LinkRegistry::default();
@@ -982,7 +995,11 @@ async fn two_nodes_sync_and_follow_the_pow_head() -> eyre::Result<()> {
     // and took the chunk the driver had walked, sealed and handed over in memory.
     assert!(probe.starts() >= 1 && probe.finishes() >= 1, "{probe:?}");
     let link = links.driver_end(&follower.inner.data_dir.static_files());
-    assert!(link.progress() >= 3 * 3, "the backfill ran fewer than three chunks: {}", link.progress());
+    assert!(
+        link.progress() >= 3 * 3,
+        "the backfill ran fewer than three chunks: {}",
+        link.progress()
+    );
     assert!(link.chunk_tip().is_none(), "the chunk was not taken");
     let rpc = follower.rpc_provider();
 
@@ -1001,8 +1018,7 @@ async fn two_nodes_sync_and_follow_the_pow_head() -> eyre::Result<()> {
     follower.wait_for_head(next.hash()).await?;
     assert_eq!(wait_for_total_difficulty(&follower, next.hash()).await?, next_td);
     // A block filter starts after the head: Reth's first poll delivers the head too.
-    let blocks_filter: serde_json::Value =
-        rpc.raw_request("eth_newBlockFilter".into(), ()).await?;
+    let blocks_filter: serde_json::Value = rpc.raw_request("eth_newBlockFilter".into(), ()).await?;
     let delivered: Vec<B256> =
         rpc.raw_request("eth_getFilterChanges".into(), [&blocks_filter]).await?;
     assert!(delivered.is_empty(), "{delivered:?}");
@@ -1117,8 +1133,8 @@ async fn two_nodes_sync_and_follow_the_pow_head() -> eyre::Result<()> {
     // driver (and the source is penalised), so the wait ends by timing out.
     let forwarded = tokio::time::timeout(std::time::Duration::from_secs(1), async {
         loop {
-            if let Ok(EtcBlockAnnouncement::Block { hash, .. }) = observed.recv().await
-                && hash == child.hash()
+            if let Ok(EtcBlockAnnouncement::Block { hash, .. }) = observed.recv().await &&
+                hash == child.hash()
             {
                 break;
             }
@@ -1612,9 +1628,7 @@ async fn stopped_in_fork_window_once() -> eyre::Result<()> {
     import(&source, &nephew).await?;
     let nephew_header = nephew.clone_sealed_header();
     b_blocks.push(nephew);
-    b_blocks.extend(
-        extend(&source, None, &nephew_header, B_TIP - A_TIP - 1, b"B", MINER_B).await?,
-    );
+    b_blocks.extend(extend(&source, None, &nephew_header, B_TIP - A_TIP - 1, b"B", MINER_B).await?);
     let b_tip = b_blocks.last().unwrap();
     assert_eq!(b_tip.number, B_TIP);
     // The blocks after the nephew are 64 harder each (the difficulty rule counts the uncles of the
@@ -1645,8 +1659,8 @@ async fn stopped_in_fork_window_once() -> eyre::Result<()> {
     follower.inner.network.remove_peer(source_id, PeerKind::Static);
     source.inner.network.remove_peer(follower_id, PeerKind::Static);
     poll_until("the peers to disconnect", || async {
-        let peers = follower.inner.network.num_connected_peers()
-            + source.inner.network.num_connected_peers();
+        let peers = follower.inner.network.num_connected_peers() +
+            source.inner.network.num_connected_peers();
         Ok::<_, eyre::Report>((peers == 0).then_some(()))
     })
     .await?;
@@ -1799,9 +1813,7 @@ impl StorageCheck {
 /// Runs the consistency check of Reth's startup, writable, on the datadir of a stopped node: it
 /// truncates rows a static file holds past its header and returns the unwinds it asks for, with
 /// the files it shortened.
-fn heal_as_startup(
-    data_dir: &ChainPath<DataDirPath>,
-) -> eyre::Result<(Unwinds, Vec<String>)> {
+fn heal_as_startup(data_dir: &ChainPath<DataDirPath>) -> eyre::Result<(Unwinds, Vec<String>)> {
     let sizes = || -> eyre::Result<Vec<(String, u64)>> {
         let mut sizes = Vec::new();
         for entry in std::fs::read_dir(data_dir.static_files())? {
@@ -1926,8 +1938,8 @@ async fn stopped_in_forward_run_once() -> eyre::Result<()> {
     follower.inner.network.remove_peer(source_id, PeerKind::Static);
     source.inner.network.remove_peer(follower_id, PeerKind::Static);
     poll_until("the peers to disconnect", || async {
-        let peers = follower.inner.network.num_connected_peers()
-            + source.inner.network.num_connected_peers();
+        let peers = follower.inner.network.num_connected_peers() +
+            source.inner.network.num_connected_peers();
         Ok::<_, eyre::Report>((peers == 0).then_some(()))
     })
     .await?;
@@ -2106,8 +2118,8 @@ async fn a_body_nobody_serves_ends_the_run_and_the_node_syncs_from_an_honest_pee
     follower.inner.network.remove_peer(source_id, PeerKind::Static);
     source.inner.network.remove_peer(follower_id, PeerKind::Static);
     poll_until("the peers to disconnect", || async {
-        let peers = follower.inner.network.num_connected_peers()
-            + source.inner.network.num_connected_peers();
+        let peers = follower.inner.network.num_connected_peers() +
+            source.inner.network.num_connected_peers();
         Ok::<_, eyre::Report>((peers == 0).then_some(()))
     })
     .await?;
@@ -2141,13 +2153,16 @@ async fn a_body_nobody_serves_ends_the_run_and_the_node_syncs_from_an_honest_pee
     // The engine takes the in-memory head from the database after the run's `Finished` event,
     // which is after the probe counts the finish.
     poll_until("the engine to rest on the base", || async {
-        Ok::<_, eyre::Report>((follower.inner.provider.best_block_number()? == PREFIX).then_some(()))
+        Ok::<_, eyre::Report>(
+            (follower.inner.provider.best_block_number()? == PREFIX).then_some(()),
+        )
     })
     .await?;
 
-    // The source comes back, claiming B's tip: its claim and the peer cool down (`STALLED_COOLDOWN`)
-    // although it left before the verdict, so nothing is started from it. The peers are added
-    // directly: `connect` expects the next network event to be the new peer.
+    // The source comes back, claiming B's tip: its claim and the peer cool down
+    // (`STALLED_COOLDOWN`) although it left before the verdict, so nothing is started from it.
+    // The peers are added directly: `connect` expects the next network event to be the new
+    // peer.
     follower.inner.network.add_peer(source_id, source.network.record().tcp_addr());
     poll_until("the source to reconnect", || async {
         let peers = follower.inner.network.num_connected_peers();
@@ -2226,8 +2241,8 @@ async fn poisoned_chain(
 
 /// A fork the follower backfills from a poisoner serving an invalid block at `bad`: the follower
 /// holds A (101 to 300), the poisoner B (101 to 1,400), which beats it from 301, and the honest
-/// peer B below `bad`; a `griefer`, lax as the poisoner, holds the prefix only. [`Self::run`] returns
-/// once the run ended with one `Unwound`.
+/// peer B below `bad`; a `griefer`, lax as the poisoner, holds the prefix only. [`Self::run`]
+/// returns once the run ended with one `Unwound`.
 struct PoisonedFork {
     _teardown: Teardown,
     follower: Node,
@@ -2545,10 +2560,10 @@ async fn import_checked_holds_a_chain_file_to_the_uncle_ancestry_rules() -> eyre
     ] {
         let (last, result) = import_file(&blocks).await?;
         ensure!(
-            result.stopped_on_invalid_block
-                && result.bad_block == Some(bad_block)
-                && result.last_valid_block == Some(last)
-                && last == 0,
+            result.stopped_on_invalid_block &&
+                result.bad_block == Some(bad_block) &&
+                result.last_valid_block == Some(last) &&
+                last == 0,
             "{name}: the import went past the bad block: {last}, {result:?}"
         );
     }

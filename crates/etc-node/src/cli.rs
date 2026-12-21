@@ -29,18 +29,18 @@ use etc_sync::{fork_mark::ForkMarkStore, link::FORK_VERIFY_DEPTH};
 use reth_chainspec::EthChainSpec;
 use reth_cli_commands::{
     common::{AccessRights, Environment, EnvironmentArgs},
+    download::DownloadDefaults,
     import_core::{import_blocks_from_file, ImportConfig, ImportResult},
 };
 use reth_cli_runner::CliRunner;
 use reth_config::Config;
-use reth_cli_commands::download::DownloadDefaults;
 use reth_ethereum_cli::{Cli, Commands, ExtendedCommand};
 use reth_ethereum_primitives::EthPrimitives;
-use reth_provider::{providers::ProviderNodeTypes, ChainSpecProvider, ProviderFactory};
 use reth_node_core::args::{
     DefaultDiscoveryArgs, DefaultEngineValues, DefaultLogArgs, DefaultPruningValues,
     DefaultRpcServerArgs, DefaultTxPoolValues,
 };
+use reth_provider::{providers::ProviderNodeTypes, ChainSpecProvider, ProviderFactory};
 use reth_prune::{PruneMode, PruneModes, MINIMUM_UNWIND_SAFE_DISTANCE};
 use reth_rpc_server_types::DefaultRpcModuleValidator;
 use reth_transaction_pool::TXPOOL_SUBPOOL_MAX_TXS_DEFAULT;
@@ -247,11 +247,7 @@ impl ForkMarkCommand {
             "Datadir does not exist: {:?}",
             data_dir.data_dir()
         );
-        eyre::ensure!(
-            data_dir.db().is_dir(),
-            "Database does not exist: {:?}",
-            data_dir.db()
-        );
+        eyre::ensure!(data_dir.db().is_dir(), "Database does not exist: {:?}", data_dir.db());
         // Inconsistent: Reth's heal-unwind is left to the node's own launch.
         let env = self.env.init::<EtcNode>(AccessRights::RwInconsistent, runtime)?;
         clear_unreadable(&env.provider_factory, force, confirm, &mut io::stdout())?;
@@ -465,9 +461,9 @@ fn retcify(text: &str, commands: &[String]) -> String {
         .replace("non-reth processes", "non-Retc processes")
         .replace("all reth files", "all Retc files")
         .replace("want reth to", "want Retc to");
-    commands.iter().fold(text, |text, name| {
-        text.replace(&format!("reth {name}"), &format!("retc {name}"))
-    })
+    commands
+        .iter()
+        .fold(text, |text, name| text.replace(&format!("reth {name}"), &format!("retc {name}")))
 }
 
 /// The texts of one argument: the paths and values Retc does differently from Reth, and the
@@ -482,16 +478,10 @@ fn describe(arg: Arg, commands: &[String]) -> Arg {
         Some("builder.gaslimit") => arg.help(GAS_LIMIT_HELP).long_help(None),
         Some("required-block-hashes") => arg.help(REQUIRED_BLOCK_HASHES_HELP).long_help(None),
         Some("disable-auth-server") => switchable(arg).help(DISABLE_AUTH_HELP),
-        Some("disable-discv5-discovery") => {
-            switchable(arg).help(DISABLE_DISCV5_HELP).default_value_if(
-                "enable_discv5_discovery",
-                "true",
-                Some("false"),
-            )
-        }
-        Some("enable-discv5-discovery") => {
-            arg.hide(false).help(ENABLE_DISCV5_HELP).long_help(None)
-        }
+        Some("disable-discv5-discovery") => switchable(arg)
+            .help(DISABLE_DISCV5_HELP)
+            .default_value_if("enable_discv5_discovery", "true", Some("false")),
+        Some("enable-discv5-discovery") => arg.hide(false).help(ENABLE_DISCV5_HELP).long_help(None),
         _ => {
             let help = arg.get_help().map(|help| retcify(&help.to_string(), commands));
             let long = arg.get_long_help().map(|help| retcify(&help.to_string(), commands));
@@ -818,8 +808,8 @@ fn unsupported_flag_in(args: &[OsString], node: &Command) -> Option<String> {
         let long = node
             .get_arguments()
             .find(|arg| {
-                arg.get_long() == Some(name)
-                    || arg.get_all_aliases().is_some_and(|aliases| aliases.contains(&name))
+                arg.get_long() == Some(name) ||
+                    arg.get_all_aliases().is_some_and(|aliases| aliases.contains(&name))
             })?
             .get_long()?;
         unsupported_flag(long).map(|reason| refusal(long, reason))
@@ -847,13 +837,12 @@ fn usage_error(args: &[OsString], path: &[&str], kind: ErrorKind, message: &str)
 fn from_matches(matches: &ArgMatches) -> Result<EtcCli, clap::Error> {
     let mut cli = EtcCli::from_arg_matches(matches)?;
     // The flag is global: given before or after the subcommand, one of the matches has it.
-    let given = std::iter::successors(Some(matches), |matches| {
-        matches.subcommand().map(|(_, sub)| sub)
-    })
-    .any(|matches| {
-        matches.try_contains_id(STDOUT_FILTER_ID).unwrap_or(false)
-            && matches.value_source(STDOUT_FILTER_ID) == Some(ValueSource::CommandLine)
-    });
+    let given =
+        std::iter::successors(Some(matches), |matches| matches.subcommand().map(|(_, sub)| sub))
+            .any(|matches| {
+                matches.try_contains_id(STDOUT_FILTER_ID).unwrap_or(false) &&
+                    matches.value_source(STDOUT_FILTER_ID) == Some(ValueSource::CommandLine)
+            });
     let is_node = matches!(cli.command, Commands::Node(_));
     cli.logs.log_stdout_filter = stdout_filter_for(is_node, given, &cli.logs.log_stdout_filter);
     Ok(cli)
@@ -869,8 +858,8 @@ fn from_matches(matches: &ArgMatches) -> Result<EtcCli, clap::Error> {
 /// - IPC paths `/tmp/retc.ipc` and `/tmp/retc_engine_api.ipc`: Reth's collide with a real `reth`;
 /// - no auth server (no consensus layer) and no Discv5 (the ETC bootnodes do not answer it);
 /// - log file `retc.log`, a minimum pool gas price of 1 wei;
-/// - no per-sender cap below a sub-pool's size: the reference behaviour caps a sender's
-///   executable transactions only when the pool is full, and a reorg re-injects them all;
+/// - no per-sender cap below a sub-pool's size: the reference behaviour caps a sender's executable
+///   transactions only when the pool is full, and a reorg re-injects them all;
 /// - the engine's persistence threshold, memory block buffer and backfill threshold that
 ///   `engine_tree_config` applies: the parsed defaults are the values in use, and `--help` prints
 ///   only the persistence threshold (the buffer flag has no clap default, the backfill flag is
@@ -1308,8 +1297,10 @@ mod tests {
         assert!(err.to_string().contains("--dev is not supported"), "{err}");
         // A node without them, and a flag that only looks like them, parse.
         assert_matches!(parse(&["node"]).unwrap().command, Commands::Node(_));
-        assert_matches!(parse(&["node", "--debug.tip", &format!("{:#x}", B256::ZERO)])
-            .unwrap().command, Commands::Node(_));
+        assert_matches!(
+            parse(&["node", "--debug.tip", &format!("{:#x}", B256::ZERO)]).unwrap().command,
+            Commands::Node(_)
+        );
     }
 
     #[test]

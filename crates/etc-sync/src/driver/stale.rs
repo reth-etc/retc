@@ -85,11 +85,7 @@ impl StaleNotice {
 
 impl Default for StaleCheckpoint {
     fn default() -> Self {
-        Self {
-            distance: STALE_CHECKPOINT_DISTANCE,
-            step: STALE_CHECKPOINT_STEP,
-            warned_at: None,
-        }
+        Self { distance: STALE_CHECKPOINT_DISTANCE, step: STALE_CHECKPOINT_STEP, warned_at: None }
     }
 }
 
@@ -155,10 +151,9 @@ mod tests {
 
     fn required(pairs: &[(u64, u8)]) -> RequiredBlocks {
         RequiredBlocks::new(
-            pairs.iter().map(|&(number, byte)| BlockNumHash {
-                number,
-                hash: B256::repeat_byte(byte),
-            }),
+            pairs
+                .iter()
+                .map(|&(number, byte)| BlockNumHash { number, hash: B256::repeat_byte(byte) }),
         )
         .unwrap()
     }

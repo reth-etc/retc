@@ -113,8 +113,8 @@ impl BlockchainTest {
     /// the distinct ones it confirmed.
     pub fn run(&self, network: &str) -> Outcome {
         in_directory(&self.network.to_string(), network)?;
-        if self.config.chainid != U256::from(CHAIN_ID)
-            || self.config.network.is_some_and(|network| network != self.network)
+        if self.config.chainid != U256::from(CHAIN_ID) ||
+            self.config.network.is_some_and(|network| network != self.network)
         {
             return Err(format!("the config {:?} is not the network's", self.config));
         }

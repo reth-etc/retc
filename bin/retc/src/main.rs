@@ -44,9 +44,7 @@ fn main() {
         unsafe { std::env::set_var("RUST_BACKTRACE", "1") };
     }
 
-    if let Err(err) =
-        parse_cli().run_with_components::<EtcNode>(offline_components, launch)
-    {
+    if let Err(err) = parse_cli().run_with_components::<EtcNode>(offline_components, launch) {
         eprintln!("Error: {err:?}");
         std::process::exit(1);
     }

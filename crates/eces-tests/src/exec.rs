@@ -202,36 +202,36 @@ fn decoding_exception(err: &Eip2718Error, name: &str) -> bool {
             // prefix with one is a `LeadingZero`, a nonce size a `NonCanonicalSingleByte`).
             Rlp::LeadingZero | Rlp::NonCanonicalSingleByte | Rlp::NonCanonicalSize => matches!(
                 name,
-                "RLP_LEADING_ZEROS_NONCE"
-                    | "RLP_LEADING_ZEROS_GASPRICE"
-                    | "RLP_LEADING_ZEROS_GASLIMIT"
-                    | "RLP_LEADING_ZEROS_VALUE"
-                    | "RLP_LEADING_ZEROS_V"
-                    | "RLP_LEADING_ZEROS_R"
-                    | "RLP_LEADING_ZEROS_S"
-                    | "RLP_LEADING_ZEROS_NONCE_SIZE"
-                    | "RLP_LEADING_ZEROS_DATA_SIZE"
-                    | "RLP_ERROR_SIZE_LEADING_ZEROS"
+                "RLP_LEADING_ZEROS_NONCE" |
+                    "RLP_LEADING_ZEROS_GASPRICE" |
+                    "RLP_LEADING_ZEROS_GASLIMIT" |
+                    "RLP_LEADING_ZEROS_VALUE" |
+                    "RLP_LEADING_ZEROS_V" |
+                    "RLP_LEADING_ZEROS_R" |
+                    "RLP_LEADING_ZEROS_S" |
+                    "RLP_LEADING_ZEROS_NONCE_SIZE" |
+                    "RLP_LEADING_ZEROS_DATA_SIZE" |
+                    "RLP_ERROR_SIZE_LEADING_ZEROS"
             ),
             // A field that is a list, and a transaction that is not one.
             Rlp::UnexpectedList => matches!(
                 name,
-                "RLP_INVALID_NONCE"
-                    | "RLP_INVALID_GASLIMIT"
-                    | "RLP_INVALID_TO"
-                    | "RLP_INVALID_VALUE"
-                    | "RLP_INVALID_DATA"
-                    | "RLP_INVALID_SIGNATURE_R"
-                    | "RLP_INVALID_SIGNATURE_S"
+                "RLP_INVALID_NONCE" |
+                    "RLP_INVALID_GASLIMIT" |
+                    "RLP_INVALID_TO" |
+                    "RLP_INVALID_VALUE" |
+                    "RLP_INVALID_DATA" |
+                    "RLP_INVALID_SIGNATURE_R" |
+                    "RLP_INVALID_SIGNATURE_S"
             ),
             Rlp::UnexpectedString => name == "RLP_INVALID_HEADER",
             Rlp::Overflow => matches!(
                 name,
-                "VALUE_OVERFLOW"
-                    | "NONCE_OVERFLOW"
-                    | "RLP_INVALID_NONCE"
-                    | "RLP_INVALID_SIGNATURE_R"
-                    | "RLP_INVALID_SIGNATURE_S"
+                "VALUE_OVERFLOW" |
+                    "NONCE_OVERFLOW" |
+                    "RLP_INVALID_NONCE" |
+                    "RLP_INVALID_SIGNATURE_R" |
+                    "RLP_INVALID_SIGNATURE_S"
             ),
             Rlp::Custom("invalid parity value" | "invalid bool value, must be 0 or 1") => {
                 name == "INVALID_SIGNATURE_VRS"
@@ -249,10 +249,10 @@ fn block_exception(err: &ConsensusError, name: &str) -> bool {
         ConsensusError::ExtraDataExceedsMax { .. } => "EXTRA_DATA_TOO_BIG",
         ConsensusError::ParentBlockNumberMismatch { .. } => "INVALID_BLOCK_NUMBER",
         ConsensusError::TimestampIsInPast { .. } => "INVALID_BLOCK_TIMESTAMP_OLDER_THAN_PARENT",
-        ConsensusError::GasLimitInvalidIncrease { .. }
-        | ConsensusError::GasLimitInvalidDecrease { .. }
-        | ConsensusError::GasLimitInvalidMinimum { .. }
-        | ConsensusError::HeaderGasLimitExceedsMax { .. } => "INVALID_GASLIMIT",
+        ConsensusError::GasLimitInvalidIncrease { .. } |
+        ConsensusError::GasLimitInvalidDecrease { .. } |
+        ConsensusError::GasLimitInvalidMinimum { .. } |
+        ConsensusError::HeaderGasLimitExceedsMax { .. } => "INVALID_GASLIMIT",
         ConsensusError::BlockGasUsed { .. } => "INVALID_GAS_USED",
         ConsensusError::HeaderGasUsedExceedsGasLimit { .. } => "INVALID_GAS_USED_ABOVE_LIMIT",
         ConsensusError::BodyBloomLogDiff(_) => "INVALID_LOG_BLOOM",
@@ -262,14 +262,14 @@ fn block_exception(err: &ConsensusError, name: &str) -> bool {
         ConsensusError::ParentHashMismatch(_) | ConsensusError::ParentUnknown { .. } => {
             "UNKNOWN_PARENT"
         }
-        ConsensusError::WithdrawalsRootUnexpected
-        | ConsensusError::BodyWithdrawalsUnexpected
-        | ConsensusError::BlobGasUsedUnexpected
-        | ConsensusError::ExcessBlobGasUnexpected
-        | ConsensusError::ParentBeaconBlockRootUnexpected
-        | ConsensusError::RequestsHashUnexpected
-        | ConsensusError::BlockAccessListHashUnexpected
-        | ConsensusError::SlotNumberUnexpected => "INCORRECT_BLOCK_FORMAT",
+        ConsensusError::WithdrawalsRootUnexpected |
+        ConsensusError::BodyWithdrawalsUnexpected |
+        ConsensusError::BlobGasUsedUnexpected |
+        ConsensusError::ExcessBlobGasUnexpected |
+        ConsensusError::ParentBeaconBlockRootUnexpected |
+        ConsensusError::RequestsHashUnexpected |
+        ConsensusError::BlockAccessListHashUnexpected |
+        ConsensusError::SlotNumberUnexpected => "INCORRECT_BLOCK_FORMAT",
         ConsensusError::Other(err) => match err.downcast_ref::<EtcConsensusError>() {
             Some(EtcConsensusError::UncleHeader { source, .. }) => {
                 return block_exception(source, name)

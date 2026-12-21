@@ -16,6 +16,7 @@
 use crate::pool::{bound_reinjection, etc_validator};
 use etc_chainspec::EtcChainSpec;
 use etc_mining::MinerGasPrice;
+use futures::StreamExt;
 use reth_ethereum_primitives::EthPrimitives;
 use reth_evm::ConfigureEvm;
 use reth_node_api::{FullNodeTypes, NodeTypes};
@@ -23,7 +24,6 @@ use reth_node_builder::{
     components::{create_blob_store, PoolBuilder},
     BuilderContext,
 };
-use futures::StreamExt;
 use reth_provider::CanonStateSubscriptions;
 use reth_transaction_pool::{
     blobstore::DiskFileBlobStore,

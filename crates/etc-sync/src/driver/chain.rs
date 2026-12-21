@@ -11,11 +11,16 @@
 //! Design: `docs/architecture/sync.md` ("One chunk", "Near deep forks", "Limits and accepted
 //! risks") and `docs/architecture/cheap-chain.md`.
 
-use super::catch_up::{Resolver, WALK_BATCH, WALK_MIN_RATE, WALK_RATE_WINDOW, WALK_STALL};
-use super::condemned::Walk;
-use super::{blocking, is_better_head, local_head_of, ChainProvider, SyncProvider};
-use crate::link::{unix_now, work_of, Chunk, ChunkBase};
-use crate::report::{WalkStage, WalkView};
+use super::{
+    blocking,
+    catch_up::{Resolver, WALK_BATCH, WALK_MIN_RATE, WALK_RATE_WINDOW, WALK_STALL},
+    condemned::Walk,
+    is_better_head, local_head_of, ChainProvider, SyncProvider,
+};
+use crate::{
+    link::{unix_now, work_of, Chunk, ChunkBase},
+    report::{WalkStage, WalkView},
+};
 use alloy_consensus::Header;
 use alloy_eips::{
     eip1898::BlockWithParent, merge::ALLOWED_FUTURE_BLOCK_TIME_SECONDS, BlockHashOrNumber,
@@ -165,9 +170,10 @@ pub(super) enum Far {
     ForkTooDeep,
     /// The claimant answered the probe with something no honest peer sends.
     Misleading(&'static str),
-    /// The headers, hash-linked from the claimed head down to the local chain, carry less work than
-    /// the claimant said its head has ([`weigh`]). Provably the claimant's own lie: the head, the
-    /// links and the attachment's total difficulty are all fixed by hashes and the local chain.
+    /// The headers, hash-linked from the claimed head down to the local chain, carry less work
+    /// than the claimant said its head has ([`weigh`]). Provably the claimant's own lie: the
+    /// head, the links and the attachment's total difficulty are all fixed by hashes and the
+    /// local chain.
     Overclaimed {
         /// The total difficulty the claimant gave.
         claimed: U256,
@@ -277,8 +283,8 @@ pub(crate) trait ChainProbe: Send + Sync + fmt::Debug + 'static {
     /// number that is not the required one.
     fn report_bad(&self, peer: PeerId);
 
-    /// Disconnects `peer` as a useless peer, only on proof it gave itself (to a request aimed at it)
-    /// that its chain holds another block than a required one.
+    /// Disconnects `peer` as a useless peer, only on proof it gave itself (to a request aimed at
+    /// it) that its chain holds another block than a required one.
     fn disconnect(&self, peer: PeerId);
 }
 
@@ -737,14 +743,19 @@ where
             // One blocking task per batch reads the canonical hashes.
             let numbers: Vec<u64> = batch.iter().map(|header| header.number).collect();
             let (reader, local_number) = (provider.clone(), local.number);
-            let read = move || {
-                numbers
-                    .into_iter()
-                    .map(|number| {
-                        if number <= local_number { reader.block_hash(number) } else { Ok(None) }
-                    })
-                    .collect::<ProviderResult<Vec<_>>>()
-            };
+            let read =
+                move || {
+                    numbers
+                        .into_iter()
+                        .map(|number| {
+                            if number <= local_number {
+                                reader.block_hash(number)
+                            } else {
+                                Ok(None)
+                            }
+                        })
+                        .collect::<ProviderResult<Vec<_>>>()
+                };
             let canonical = blocking_read(
                 executor,
                 read,
@@ -753,8 +764,8 @@ where
             .await?;
             for (header, canonical) in batch.into_iter().zip(canonical) {
                 let below = held.last().expect("the target is held");
-                // The downloader links its headers; this is belt and braces, and for the first header of the
-                // leg the only link check (a hash equality).
+                // The downloader links its headers; this is belt and braces, and for the first
+                // header of the leg the only link check (a hash equality).
                 if header.number + 1 != below.number || header.hash() != below.parent_hash {
                     return Err(Far::Refused("a header does not link to the one above it"));
                 }
@@ -792,8 +803,8 @@ where
             held.reverse();
             return Ok(Linked { attachment, held });
         }
-        // The leg ended without a canonical header: its lowest header builds on the floor, or the chain
-        // does not pass through it, or the network closed under it.
+        // The leg ended without a canonical header: its lowest header builds on the floor, or the
+        // chain does not pass through it, or the network closed under it.
         let lowest = held.last().expect("the target is held");
         if lowest.number != floor.number + 1 {
             return Err(Far::Refused(HEADERS_UNAVAILABLE));
@@ -956,9 +967,7 @@ pub(super) async fn seal_chunk<P, C>(
     let held = &held[skip..];
     let Some((lowest, rest)) = held.split_first() else { return Ok(()) };
     let total = held.len() as u64;
-    view.update(|view| {
-        view.walk = Some(WalkView { stage: WalkStage::Seals, done: 0, of: total })
-    });
+    view.update(|view| view.walk = Some(WalkView { stage: WalkStage::Seals, done: 0, of: total }));
     let (checker, header) = (seals.clone(), lowest.clone());
     match blocking(executor, move || checker.validate_header(&header)).await {
         Some(Ok(())) => {}
@@ -999,9 +1008,7 @@ pub(super) async fn seal_chunk<P, C>(
             return Err(failure(consensus, err, number, hash));
         }
         done += slice.len() as u64;
-        view.update(|view| {
-            view.walk = Some(WalkView { stage: WalkStage::Seals, done, of: total })
-        });
+        view.update(|view| view.walk = Some(WalkView { stage: WalkStage::Seals, done, of: total }));
     }
     Ok(())
 }
@@ -1042,8 +1049,8 @@ where
         return Ok(Anchored::Stale);
     }
     let canonical = |header: &SealedHeader| -> ProviderResult<bool> {
-        Ok(header.number <= local.number
-            && provider.block_hash(header.number)? == Some(header.hash()))
+        Ok(header.number <= local.number &&
+            provider.block_hash(header.number)? == Some(header.hash()))
     };
     let (mut low, mut high) = (0, held.len());
     while low < high {
@@ -1077,9 +1084,9 @@ where
         let (Some(first), Some(last)) = (covered.first(), covered.last()) else {
             return Ok(Anchored::Stale);
         };
-        if first.number != database_tip + 1
-            || last.hash() != attachment.hash()
-            || covered.array_windows().any(|[parent, child]| child.parent_hash != parent.hash())
+        if first.number != database_tip + 1 ||
+            last.hash() != attachment.hash() ||
+            covered.array_windows().any(|[parent, child]| child.parent_hash != parent.hash())
         {
             // The local chain changed while it was read.
             return Ok(Anchored::Stale);
@@ -1528,8 +1535,8 @@ impl<C: HeadersClient<Header = Header, Output: 'static>> HeadersClient for Unpen
     ) -> Self::Output {
         let Aim { misled, gone, .. } = &*self.aim;
         let aimed = misled.load(Ordering::Relaxed) && !gone.load(Ordering::Relaxed);
-        if let Some((probe, peer)) = self.claimant.as_ref().filter(|_| aimed)
-            && let Some(answer) = probe.headers_of(*peer, request.clone())
+        if let Some((probe, peer)) = self.claimant.as_ref().filter(|_| aimed) &&
+            let Some(answer) = probe.headers_of(*peer, request.clone())
         {
             let aim = self.aim.clone();
             return Box::pin(async move {
@@ -1541,11 +1548,12 @@ impl<C: HeadersClient<Header = Header, Output: 'static>> HeadersClient for Unpen
                 answer
             });
         }
-        let (aim, answer) = (self.aim.clone(), self.any.get_headers_with_priority(request, priority));
+        let (aim, answer) =
+            (self.aim.clone(), self.any.get_headers_with_priority(request, priority));
         Box::pin(async move {
             let answer = answer.await;
-            if let Ok(headers) = &answer
-                && headers.data().is_empty()
+            if let Ok(headers) = &answer &&
+                headers.data().is_empty()
             {
                 aim.empty.lock().unwrap_or_else(PoisonError::into_inner).push(headers.peer_id());
             }
@@ -1563,8 +1571,7 @@ mod tests {
     use etc_engine::test_utils::{insert_canonical, test_store, TestFactory};
     use reth_provider::StageCheckpointWriter;
     use reth_stages_types::StageCheckpoint;
-    use std::assert_matches;
-    use std::sync::Mutex;
+    use std::{assert_matches, sync::Mutex};
 
     #[test]
     fn the_trusted_prefix_ends_at_the_highest_required_block_the_walk_holds() {

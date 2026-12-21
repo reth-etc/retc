@@ -15,6 +15,8 @@ use etc_consensus::RequiredBlocks;
 use reth_primitives_traits::SealedHeader;
 use reth_provider::ProviderResult;
 use reth_stages_api::PipelineTarget;
+#[cfg(any(test, feature = "test-utils"))]
+use std::sync::atomic::AtomicU64;
 use std::{
     fmt,
     sync::{
@@ -22,8 +24,6 @@ use std::{
         Arc, OnceLock, RwLock,
     },
 };
-#[cfg(any(test, feature = "test-utils"))]
-use std::sync::atomic::AtomicU64;
 use tokio::sync::broadcast;
 use tracing::debug;
 
@@ -185,8 +185,7 @@ impl Chunk {
             return Err(ChunkError::NotOnBase);
         }
         for [parent, child] in headers.array_windows() {
-            if child.number != parent.number.saturating_add(1)
-                || child.parent_hash != parent.hash()
+            if child.number != parent.number.saturating_add(1) || child.parent_hash != parent.hash()
             {
                 return Err(ChunkError::NotLinked(child.number));
             }
@@ -577,10 +576,7 @@ mod tests {
         let mut verdicts = driver.subscribe();
         let target = B256::repeat_byte(1);
         backfill.begin(PipelineTarget::Sync(target)).finish(Some(VerdictKind::NoChunk));
-        assert_eq!(
-            verdicts.recv().await.unwrap(),
-            Verdict { target, kind: VerdictKind::NoChunk }
-        );
+        assert_eq!(verdicts.recv().await.unwrap(), Verdict { target, kind: VerdictKind::NoChunk });
         assert_eq!(driver.progress(), 0);
         backfill.record_progress();
         backfill.record_progress();
@@ -835,8 +831,7 @@ mod tests {
         let one = format!("{:#x}", B256::repeat_byte(1));
         let two = format!("{:#x}", B256::repeat_byte(2));
         // Valid pairs, comma separated and repeated.
-        let blocks =
-            parsed(&["--required-block-hashes", &format!("100={one},200={two}")]).unwrap();
+        let blocks = parsed(&["--required-block-hashes", &format!("100={one},200={two}")]).unwrap();
         assert_eq!(blocks, [num_hash(100, 1), num_hash(200, 2)]);
         let repeated = parsed(&[
             "--required-block-hashes",

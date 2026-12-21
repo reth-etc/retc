@@ -13,8 +13,8 @@ pub mod test_utils;
 
 mod consensus;
 pub use consensus::{
-    header_range_error, validate_header_without_seal, EtcConsensus, EtcConsensusError, SealCheckPolicy,
-    DEFAULT_EPOCH_CACHES, MAX_QUEUED_FUTURE_BLOCK_TIME_SECONDS,
+    header_range_error, validate_header_without_seal, EtcConsensus, EtcConsensusError,
+    SealCheckPolicy, DEFAULT_EPOCH_CACHES, MAX_QUEUED_FUTURE_BLOCK_TIME_SECONDS,
 };
-pub use shim::{ancestors::AncestorLookup, engine_error::is_transient_validation_error};
 pub use required::{RequiredBlocks, RequiredBlocksError, RequiredSource};
+pub use shim::{ancestors::AncestorLookup, engine_error::is_transient_validation_error};

@@ -17,8 +17,7 @@ use etc_consensus::RequiredBlocks;
 use etc_engine::engine_tree_config;
 use etc_etchash::{
     dataset::{file_name, MAGIC},
-    dataset_size, hashimoto_full, hashimoto_light, make_cache, seal_hash,
-    seed_hash,
+    dataset_size, hashimoto_full, hashimoto_light, make_cache, seal_hash, seed_hash,
     store::DatasetStore,
     CacheEpoch, EpochSchedule,
 };
@@ -27,10 +26,10 @@ use etc_mining::work::Template;
 use etc_node::{compose, create_tables, EtcArgs, EtcLaunch, EtcNode, Wiring};
 use eyre::{ensure, eyre};
 use futures::StreamExt;
-use reth_engine_primitives::ConsensusEngineEvent;
 use reth_e2e_test_utils::{
     wait::poll_until, wallet::test_signer, E2ETestSetupBuilder, NodeHelperType,
 };
+use reth_engine_primitives::ConsensusEngineEvent;
 use reth_node_core::args::RpcServerArgs;
 use reth_provider::HeaderProvider;
 use reth_transaction_pool::TransactionPool;
@@ -51,7 +50,8 @@ type TestNode = NodeHelperType<EtcNode>;
 const CHAIN_ID: u64 = 61_000;
 const GWEI: u128 = 1_000_000_000;
 const MINIMUM_DIFFICULTY: u64 = 16;
-/// Era 0 rewards: 5 ETC per block, 5/32 ETC per included uncle, 35/8 ETC to an uncle one block deep.
+/// Era 0 rewards: 5 ETC per block, 5/32 ETC per included uncle, 35/8 ETC to an uncle one block
+/// deep.
 const BLOCK_REWARD: U256 = U256::from_limbs([5_000_000_000_000_000_000, 0, 0, 0]);
 const INCLUSION_BONUS: U256 = U256::from_limbs([156_250_000_000_000_000, 0, 0, 0]);
 const UNCLE_REWARD_DEPTH_1: U256 = U256::from_limbs([4_375_000_000_000_000_000, 0, 0, 0]);
@@ -116,13 +116,12 @@ async fn launch(flags: &[&str]) -> eyre::Result<(TestNode, EtcNode)> {
     args.validate()?;
     ensure!(args.seal_check_interval == 1, "every seal is verified");
     let mining = args.mining_config(None, reth_chainspec::EthChainSpec::chain_id(&**CHAIN))?;
-    let EtcLaunch { node, driver, backfill } =
-        compose(
-            args,
-            mining,
-            RequiredBlocks::none(),
-            Wiring::Alone { trusted: RequiredBlocks::none() },
-        );
+    let EtcLaunch { node, driver, backfill } = compose(
+        args,
+        mining,
+        RequiredBlocks::none(),
+        Wiring::Alone { trusted: RequiredBlocks::none() },
+    );
     let (driver, backfill) = (Mutex::new(Some(driver)), Mutex::new(Some(backfill)));
     let etc_node = node.clone();
     let (test_node, _wallet) = E2ETestSetupBuilder::<EtcNode>::new(1, CHAIN.clone())
@@ -384,8 +383,8 @@ async fn submit_work_without_cpu_threads_is_checked_over_the_dataset() -> eyre::
     // (the driver, which the teardown may stop first), both for "invalid mix hash".
     let refused = tokio::time::timeout(Duration::from_secs(60), async {
         while let Some(event) = engine_events.next().await {
-            if let ConsensusEngineEvent::InvalidBlock { block, error } = event
-                && block.number == 1
+            if let ConsensusEngineEvent::InvalidBlock { block, error } = event &&
+                block.number == 1
             {
                 return Some(error);
             }

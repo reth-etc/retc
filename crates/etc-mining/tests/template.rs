@@ -12,7 +12,9 @@ use etc_chainspec::{EtcChainSpec, EtcForkBlocks, EtcParams};
 use etc_consensus::{AncestorLookup, EtcConsensus, SealCheckPolicy};
 use etc_evm::{rewards::block_rewards, EtcEvmConfig};
 use etc_mining::{
-    template::{gas_limit, BuiltTemplate, Interrupt, TemplateBuilder, TemplateError, TemplateParent},
+    template::{
+        gas_limit, BuiltTemplate, Interrupt, TemplateBuilder, TemplateError, TemplateParent,
+    },
     MinerGasPrice, MiningConfig,
 };
 use reth_consensus::{Consensus, FullConsensus, HeaderValidator};
@@ -35,10 +37,7 @@ use reth_transaction_pool::{
     EthPooledTransaction, LocalTransactionConfig, Pool, PoolConfig, TransactionOrigin,
     TransactionPool,
 };
-use std::{
-    collections::HashMap,
-    sync::Arc,
-};
+use std::{collections::HashMap, sync::Arc};
 
 const MINER: Address = address!("0x00000000000000000000000000000000000000c0");
 const UNCLE_A: Address = address!("0x00000000000000000000000000000000000000a1");
@@ -55,8 +54,8 @@ type TestPool = Pool<
 type Factory = ProviderFactory<MockNodeTypesWithDB>;
 type Provider = BlockchainProvider<MockNodeTypesWithDB>;
 
-/// The private chain of the node's proof-of-work e2e tests (every fork at genesis, the minimum difficulty),
-/// with the first two test signers funded.
+/// The private chain of the node's proof-of-work e2e tests (every fork at genesis, the minimum
+/// difficulty), with the first two test signers funded.
 fn chain_spec() -> Arc<EtcChainSpec> {
     let funded = GenesisAccount::default().with_balance(U256::from(10u128.pow(21)));
     let mut genesis = Genesis::default()

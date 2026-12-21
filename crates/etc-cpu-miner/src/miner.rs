@@ -72,8 +72,8 @@ impl CpuMinerHandle {
 
     fn shut_down(&mut self) {
         drop(self.shutdown.take());
-        if let Some(thread) = self.thread.take()
-            && thread.join().is_err()
+        if let Some(thread) = self.thread.take() &&
+            thread.join().is_err()
         {
             warn!(target: "etc::cpu_miner", "CPU miner loop panicked");
         }
@@ -285,8 +285,8 @@ impl<S: Datasets> Loop<S> {
     /// still seen. Once it is ready the next epoch's starts generating in the background.
     async fn dataset(&mut self, work: Work) -> Result<Arc<S::Dataset>, Next> {
         let epoch = self.store.epoch(work.number);
-        if let Some((ready, dataset)) = &self.ready
-            && *ready == epoch
+        if let Some((ready, dataset)) = &self.ready &&
+            *ready == epoch
         {
             return Ok(dataset.clone());
         }

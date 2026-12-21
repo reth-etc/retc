@@ -88,8 +88,8 @@ impl HeadersClient for ChainsClient {
                 self.current.store(index, Ordering::SeqCst);
             }
         }
-        let slow = matches!(request.start, BlockHashOrNumber::Number(_))
-            && self.slow.lock().unwrap().contains(&self.current.load(Ordering::SeqCst));
+        let slow = matches!(request.start, BlockHashOrNumber::Number(_)) &&
+            self.slow.lock().unwrap().contains(&self.current.load(Ordering::SeqCst));
         let response = self.served().get_headers_with_priority(request, priority);
         if !slow {
             return Box::pin(response);
@@ -193,13 +193,8 @@ fn rig() -> Rig {
     assert!(total_difficulty(&honest[..10]) > total_difficulty(&cheap[..10]));
     let with = |fork: &[SealedHeader]| canonical.iter().chain(fork).cloned().collect::<Vec<_>>();
     let client = ChainsClient::new(&[with(&cheap), with(&honest)]);
-    let (mut driver, recorded, _outcomes) = driver_over(
-        &canonical,
-        u64::MAX,
-        client.clone(),
-        B256Set::default(),
-        B256Set::default(),
-    );
+    let (mut driver, recorded, _outcomes) =
+        driver_over(&canonical, u64::MAX, client.clone(), B256Set::default(), B256Set::default());
     driver.sync.set_backfill_threshold(3);
     driver.sync.set_chunk(10);
     let probe = Arc::new(ChainsProbe::default());
