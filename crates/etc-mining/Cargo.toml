@@ -13,7 +13,22 @@ workspace = true
 
 [features]
 # Exposes the helpers the tests of this crate and of `etc-node` share.
-test-utils = ["etc-consensus/test-utils"]
+test-utils = [
+    "etc-consensus/test-utils",
+    "etc-engine/test-utils",
+    "etc-etchash/test-utils",
+    "etc-sync/test-utils",
+    "reth-chain-state/test-utils",
+    "reth-consensus/test-utils",
+    "reth-ethereum-primitives/test-utils",
+    "reth-evm/test-utils",
+    "reth-evm-ethereum/test-utils",
+    "reth-primitives-traits/test-utils",
+    "reth-provider/test-utils",
+    "reth-stages-api/test-utils",
+    "reth-tasks/test-utils",
+    "reth-transaction-pool/test-utils",
+]
 
 [dependencies]
 # local

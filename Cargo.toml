@@ -78,7 +78,7 @@ iter_on_empty_collections = "warn"
 iter_on_single_items = "warn"
 iter_with_drain = "warn"
 iter_without_into_iter = "warn"
-large_stack_frames = "warn"
+large_unopt_stack_frames = "warn"
 manual_assert = "warn"
 manual_clamp = "warn"
 manual_is_variant_and = "warn"
@@ -208,7 +208,6 @@ reth-ethereum-cli = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.
 reth-ethereum-consensus = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
 reth-ethereum-engine-primitives = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
 reth-ethereum-forks = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
-reth-ethereum-payload-builder = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
 reth-ethereum-primitives = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
 reth-etl = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
 reth-evm = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
@@ -256,7 +255,6 @@ alloy-consensus = { version = "2.5.0", default-features = false }
 alloy-eip7928 = { version = "0.4.10", default-features = false }
 alloy-eips = { version = "2.5.0", default-features = false }
 alloy-genesis = { version = "2.5.0", default-features = false }
-alloy-hardforks = "0.4.11"
 alloy-network = { version = "2.5.0", default-features = false }
 alloy-primitives = { version = "1.6.1", default-features = false, features = ["map-foldhash"] }
 alloy-provider = { version = "2.5.0", default-features = false }

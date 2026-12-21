@@ -41,10 +41,18 @@ default = ["std"]
 std = [
     "alloy-consensus/std",
     "alloy-eip7928/std",
+    "alloy-genesis/std",
     "alloy-primitives/std",
+    "alloy-rlp/std",
     "etc-chainspec/std",
     "evm2/std",
     "reth-chainspec/std",
     "reth-ethereum-primitives/std",
+    "reth-evm/std",
+    "reth-evm-ethereum/std",
     "reth-primitives-traits/std",
+    "reth-storage-api/std",
+    "reth-trie-common/std",
+    "serde/std",
+    "serde_json/std",
 ]
