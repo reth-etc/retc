@@ -1,10 +1,10 @@
 //! UPSTREAM SHIM (`docs/UPSTREAM_SHIMS.md`, "Shims with no item above"): `run_case` of Reth's
 //! `ef-tests` (`testing/ef-tests/src/cases/blockchain_test.rs`) builds its chain spec from an
 //! Ethereum-only `ForkSpec` and hardwires `EthEvmConfig` and `EthBeaconConsensus`, so this is a
-//! copy of it over Retc's chain spec, `EtcEvmConfig` and `EtcConsensus`. Unlike Reth's, it
-//! checks the genesis block, writes a block only once it is valid, runs the blocks after an
-//! invalid one on the last valid block, holds each refusal to the fixture's exception, and each
-//! block to its known failure (`crate::known`).
+//! copy of it over Retc's chain spec, `EtcEvmConfig` and `EtcConsensus`. Like Reth's, it writes a
+//! block only once it is valid and runs the blocks after an invalid one; unlike Reth's, it checks
+//! the genesis block, holds each refusal to the fixture's exception, and each block to its known
+//! failure (`crate::known`).
 //!
 //! Remove when: `ef-tests` takes the chain spec, the EVM config and the consensus as parameters
 //! of a generic `run_case`, and the network as an open type. Then delete this module and call
