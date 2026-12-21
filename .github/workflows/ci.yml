@@ -15,16 +15,13 @@
 #   3. The workspace unit tests, the t8n state-root replays, the template build on a private chain
 #      (etc-mining), the CPU miner's dependency check, the end-to-end tests, and the tests of
 #      the process defaults and of the built binary.
-#   4. clippy and rustdoc with warnings denied. They are denied for Retc's own crates only: the
-#      flags after `--` (clippy) and RUSTDOCFLAGS with `--no-deps` (rustdoc) reach the workspace
-#      members and not the Reth crates, whose own warnings do not fail this workflow.
-#   5. The `test-utils` guard: no `test-utils` feature of any crate reaches the shipped binary's
-#      normal dependency graph (`cargo tree`), so test-only API never ships.
-#   6. The "ECES tests" job: the Ethereum Classic execution specs (ECES) fixtures that `eces-rev`
+#   4. The "ECES tests" job: the Ethereum Classic execution specs (ECES) fixtures that `eces-rev`
 #      pins (blockchain, state, transaction and difficulty tests, all of them), fetched by
 #      scripts/fetch-eces-tests.sh and run through Retc's consensus rules and EVM by the
-#      `eces-tests` crate, which the other jobs leave out (its feature is off); clippy also lints
-#      it with the feature on.
+#      `eces-tests` crate, which the other jobs leave out (its feature is off).
+#
+# lint.yml runs the format and lint checks, the test-utils guard among them, and lint-actions.yml
+# lints the workflows.
 
 name: CI
 
@@ -139,53 +136,6 @@ jobs:
       # format (`genesis_format`).
       - name: Binary tests
         run: cargo test --locked -p retc
-
-  lint:
-    name: Clippy and docs
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
-      - name: Check out retc
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install Rust
-        run: |
-          rustup toolchain install stable --profile minimal --component clippy
-          rustup default stable
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          cache-bin: false
-          cache-on-failure: true
-
-      - name: Check the Reth release
-        run: scripts/check-reth-rev.sh
-
-      - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
-
-      # The ECES test harness is empty without its feature, so the step above does not lint it.
-      - name: Clippy, ECES tests
-        run: cargo clippy --locked -p eces-tests --all-targets --features eces-tests -- -D warnings
-
-      - name: Docs
-        env:
-          RUSTDOCFLAGS: -D warnings
-        run: |
-          cargo doc --locked --workspace --no-deps
-          cargo doc --locked -p eces-tests --features eces-tests --no-deps
-
-      # Test-only API (`test-utils` features, in Reth's crates and Retc's own) is for dev builds;
-      # the binary's normal dependency graph must not enable any of it.
-      - name: No test-utils in the binary
-        run: |
-          if cargo tree --locked -e features --edges normal -p retc | grep test-utils; then
-            echo "::error::a test-utils feature reaches the retc binary (see the lines above)"
-            exit 1
-          fi
 
   # The Ethereum Classic execution specs (ECES) fixtures, as Reth's `state` job runs the Ethereum
   # ones. `eces-rev` pins the release; the fetch checks its SHA-256 before it extracts anything.
