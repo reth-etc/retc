@@ -24,7 +24,7 @@ use reth_payload_primitives::{ExecutionPayload, PayloadTypes};
 use reth_primitives_traits::{SealedBlock, SignedTransaction};
 use reth_storage_errors::any::AnyError;
 use serde::{Deserialize, Serialize};
-use std::convert::Infallible;
+use std::{convert::Infallible, sync::Arc};
 
 /// A proof-of-work block as the engine tree receives it: the sealed block with its ommers. Not
 /// Reth's Engine API payload, which has no difficulty, nonce, mix hash or ommers and would be
@@ -125,8 +125,8 @@ impl PayloadValidator<EtcPayloadTypes> for EtcPayloadValidator {
     fn convert_payload_to_block(
         &self,
         payload: EtcExecutionData,
-    ) -> Result<SealedBlock<Block>, NewPayloadError> {
-        Ok(payload.block)
+    ) -> Result<Arc<SealedBlock<Block>>, NewPayloadError> {
+        Ok(Arc::new(payload.block))
     }
 }
 
@@ -228,7 +228,7 @@ mod tests {
         assert_eq!(payload.slot_number(), None);
         // The validator hands the block to the tree unchanged, ommer and hash included.
         let converted = EtcPayloadValidator.convert_payload_to_block(payload.clone()).unwrap();
-        assert_eq!(converted, block);
+        assert_eq!(*converted, block);
         assert_ne!(converted.ommers_hash, EMPTY_OMMER_ROOT_HASH);
         // Serde round trip, required of every `ExecutionPayload`.
         let json = serde_json::to_string(&payload).unwrap();

@@ -355,16 +355,20 @@ async fn wait_for_blocks<Np: NodePrimitives>(canonical: &mut CanonStateNotificat
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::{chain, head, insert_canonical, test_factory, test_store, TestStore};
+    use crate::test_utils::{
+        chain, head, insert_canonical, test_store, with_etc_tables, TestStore,
+    };
     use alloy_consensus::Header;
     use etc_chainspec::MORDOR;
     use etc_consensus::difficulty::{calculate_difficulty, DifficultyParams};
-    use reth_chain_state::{ExecutedBlock, NewCanonicalChain};
+    use reth_chain_state::{CanonicalInMemoryStateWriter, ExecutedBlock, NewCanonicalChain};
     use reth_chainspec::EthChainSpec;
     use reth_ethereum_primitives::Block;
     use reth_primitives_traits::RecoveredBlock;
     use reth_provider::{
-        providers::BlockchainProvider, BlockWriter, CanonStateNotification, Chain,
+        providers::BlockchainProvider,
+        test_utils::create_test_provider_factory_with_in_memory_state_writer, BlockWriter,
+        CanonStateNotification, Chain,
     };
     use std::sync::{Arc, Mutex};
 
@@ -549,12 +553,22 @@ mod tests {
 
     #[test]
     fn indexes_in_memory_canonical_blocks() {
-        let factory = test_factory();
+        let (factory, in_memory_writer) = create_test_provider_factory_with_in_memory_state_writer(
+            reth_chainspec::MAINNET.clone(),
+        );
+        let factory = with_etc_tables(factory);
         let headers = chain(None, &[100; 5], 0);
         // Blocks 0 to 2 are persisted; 3 and 4 are canonical in memory only, like blocks the
         // engine just validated.
         insert_canonical(&factory, &headers[..3]);
-        let provider = BlockchainProvider::new(factory).unwrap();
+        let mut writer = CanonicalInMemoryStateWriter::new(
+            factory.chain_info_headers().unwrap(),
+            in_memory_writer,
+        );
+        let provider = BlockchainProvider::with_canonical_in_memory_state(
+            factory,
+            writer.canonical_in_memory_state().clone(),
+        );
         let in_memory = headers[3..]
             .iter()
             .map(|header| ExecutedBlock {
@@ -566,9 +580,7 @@ mod tests {
             })
             .collect();
         // As the engine tree does when it makes a chain canonical.
-        let state = provider.canonical_in_memory_state();
-        state.update_chain(NewCanonicalChain::Commit { new: in_memory });
-        state.set_canonical_head(headers[4].clone());
+        writer.update_chain(NewCanonicalChain::Commit { new: in_memory });
         let store = TdStore::new(provider);
         // The provider path the indexer relies on: both the best block and the header range
         // include the in-memory blocks.

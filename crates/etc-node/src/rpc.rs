@@ -11,10 +11,10 @@ use alloy_network::Ethereum;
 use alloy_primitives::{B256, U256, U64};
 use etc_chainspec::EtcChainSpec;
 use etc_engine::td::TdStore;
+use etc_mining::methods::call;
 use etc_sync::{local::RecentBlocks, report::SyncView};
 use jsonrpsee::{
-    core::{params::ArrayParams, server::MethodsError, RegisterMethodError},
-    rpc_params,
+    core::RegisterMethodError,
     types::{error::INTERNAL_ERROR_CODE, ErrorObjectOwned},
     Methods, RpcModule,
 };
@@ -34,6 +34,7 @@ use reth_rpc_convert::{
 use reth_rpc_eth_api::{helpers::pending_block::BuildPendingEnv, RpcHeader};
 use reth_rpc_eth_types::{error::FromEvmError, receipt::EthReceiptConverter, EthApiError};
 use reth_rpc_server_types::RethRpcModule;
+use serde::Serialize;
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
@@ -43,7 +44,7 @@ use tokio::sync::watch;
 pub fn net_version_module(network_id: u64) -> RpcModule<()> {
     let mut module = RpcModule::new(());
     module
-        .register_method("net_version", move |_, _, _| network_id.to_string())
+        .register_method("net_version", move |_, _| network_id.to_string())
         .expect("a method registered once in a new module");
     module
 }
@@ -86,8 +87,8 @@ fn chain_config_module(
 ) -> RpcModule<()> {
     let mut module = RpcModule::new(reth);
     module
-        .register_async_method(method, move |_, reth, _| async move {
-            let mut answer = forward(&reth, method, ArrayParams::new()).await?;
+        .register_async_method(method, move |_, reth| async move {
+            let mut answer = forward(&reth, method, ()).await?;
             if let Some(config) = answer.pointer_mut(config_at).and_then(Value::as_object_mut) {
                 match eip158_block {
                     Some(block) => config.insert("eip158Block".to_owned(), block.into()),
@@ -117,7 +118,7 @@ where
 {
     let mut module = RpcModule::new((reth, view, provider));
     module
-        .register_async_method("eth_syncing", |_, ctx, _| async move {
+        .register_async_method("eth_syncing", |_, ctx| async move {
             let (reth, view, provider) = &*ctx;
             let best = {
                 let view = view.borrow();
@@ -128,7 +129,7 @@ where
             else {
                 return Ok(Value::Bool(false));
             };
-            let mut answer = forward(reth, "eth_syncing", ArrayParams::new()).await?;
+            let mut answer = forward(reth, "eth_syncing", ()).await?;
             if !answer.is_object() {
                 let head = U64::from(head);
                 answer = json!({ "startingBlock": head, "currentBlock": head });
@@ -148,10 +149,10 @@ where
 {
     let mut module = RpcModule::new((reth, recent, convert));
     module
-        .register_async_method("eth_getBlockByHash", |params, ctx, _| async move {
+        .register_async_method("eth_getBlockByHash", |params, ctx| async move {
             let (reth, recent, convert) = &*ctx;
             let (hash, full): (B256, bool) = params.parse()?;
-            let answer = forward(reth, "eth_getBlockByHash", rpc_params![hash, full]).await?;
+            let answer = forward(reth, "eth_getBlockByHash", (hash, full)).await?;
             match recent.get(hash).filter(|_| answer.is_null()) {
                 Some(block) => convert(&block, full),
                 None => Ok(answer),
@@ -165,12 +166,9 @@ where
 async fn forward(
     reth: &Methods,
     method: &str,
-    params: ArrayParams,
+    params: impl Serialize,
 ) -> Result<Value, ErrorObjectOwned> {
-    reth.call(method, params).await.map_err(|err| match err {
-        MethodsError::JsonRpc(err) => err,
-        err => internal(err),
-    })
+    call(reth, method, params).await
 }
 
 fn internal(err: impl ToString) -> ErrorObjectOwned {
@@ -293,8 +291,8 @@ mod tests {
     async fn net_version_answers_the_network_id_as_a_decimal_string() {
         for (spec, id) in [(&*CLASSIC, "1"), (&*MORDOR, "7")] {
             let module = net_version_module(spec.network_id());
-            let params = jsonrpsee::rpc_params![];
-            let version: String = module.call("net_version", params).await.unwrap();
+            let version: String =
+                etc_mining::methods::call(&module.into(), "net_version", ()).await.unwrap();
             assert_eq!(version, id);
         }
     }
@@ -302,12 +300,12 @@ mod tests {
     /// A module with `method` answering `answer`, as Reth's implementation stands in the tests.
     fn reth_method(method: &'static str, answer: Value) -> Methods {
         let mut module = RpcModule::new(());
-        module.register_method(method, move |_, _, _| answer.clone()).unwrap();
+        module.register_method(method, move |_, _| answer.clone()).unwrap();
         module.into()
     }
 
     async fn call(module: &RpcModule<()>, method: &str) -> Value {
-        module.call(method, jsonrpsee::rpc_params![]).await.unwrap()
+        etc_mining::methods::call(&module.clone().into(), method, ()).await.unwrap()
     }
 
     /// The part of Reth's answer that holds the chain config, Die Hard in both fields.
@@ -372,12 +370,12 @@ mod tests {
         let method = "admin_nodeInfo";
         let mut module = RpcModule::new(());
         module
-            .register_method(method, |_, _, _| {
+            .register_method(method, |_, _| {
                 Err::<Value, _>(ErrorObjectOwned::owned(-32000, "no network", None::<()>))
             })
             .unwrap();
         let module = chain_config_module(method, "", module.into(), Some(1));
-        let err = module.call::<_, Value>(method, jsonrpsee::rpc_params![]).await.unwrap_err();
+        let err = etc_mining::methods::call::<Value>(&module.into(), method, ()).await.unwrap_err();
         assert!(err.to_string().contains("no network"), "{err}");
     }
 
@@ -427,7 +425,8 @@ mod tests {
             block_by_hash_module(reth, recent.clone(), convert)
         };
         let get = async |module: &RpcModule<()>, hash: B256| -> Value {
-            module.call("eth_getBlockByHash", jsonrpsee::rpc_params![hash, true]).await.unwrap()
+            let methods = module.clone().into();
+            etc_mining::methods::call(&methods, "eth_getBlockByHash", (hash, true)).await.unwrap()
         };
         let module = by_hash(Value::Null);
         assert_eq!(get(&module, hash).await, serde_json::json!({ "number": 7, "full": true }));

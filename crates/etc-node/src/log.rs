@@ -9,11 +9,14 @@
 //! (`crate::parse_cli` reads that from clap's `ArgMatches`); `--log.stdout.filter info` gives back
 //! what Reth prints. The other commands keep Reth's default: their progress is what it silences.
 
-use crate::{version::client_version_of, EtcArgs};
+use crate::{
+    version::{client_version_of, reth_version_metadata},
+    EtcArgs,
+};
 use alloy_primitives::B256;
 use etc_chainspec::{EtcChainSpec, CLASSIC_CHAIN_ID, MORDOR_CHAIN_ID};
 use reth_chainspec::EthChainSpec;
-use reth_node_core::version::{default_reth_version_metadata, version_metadata};
+use reth_node_core::version::version_metadata;
 use std::path::Path;
 
 /// The stdout filter of `retc node` when the operator gives none: Reth's per-commit and per-stage
@@ -35,10 +38,10 @@ pub fn stdout_filter_for(is_node: bool, given: bool, parsed: &str) -> String {
 }
 
 /// Retc's version and the Reth it is built on, as one string: `Retc 0.1.0-c960ab3 (Reth
-/// 2.11.0-b9abbcc)`. Retc's is what `version_metadata()` holds once `init_identity` has run
+/// 2.12.1-749867f)`. Retc's is what `version_metadata()` holds once `init_identity` has run
 /// (`bin/retc`), Reth's is what Reth reports of itself.
 pub fn client_version() -> String {
-    client_version_of(version_metadata(), &default_reth_version_metadata())
+    client_version_of(version_metadata(), &reth_version_metadata())
 }
 
 /// How the seals are checked, for the startup line. `trusted`: the built-in checkpoint is in

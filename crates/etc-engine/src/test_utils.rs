@@ -22,7 +22,11 @@ pub type TestStore = TdStore<TestFactory>;
 
 /// A fresh test database with Reth's tables and the [`EtcTables`].
 pub fn test_factory() -> TestFactory {
-    let factory = create_test_provider_factory();
+    with_etc_tables(create_test_provider_factory())
+}
+
+/// `factory` with the [`EtcTables`] created.
+pub fn with_etc_tables(factory: TestFactory) -> TestFactory {
     // The clone shares the environment and takes the table handles it tracks with it, so the
     // tests open the table by name, the fallback of Reth's `Tx::get_table_dbi`.
     factory.db_ref().db().clone().create_and_track_tables_for::<EtcTables>().unwrap();

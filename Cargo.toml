@@ -1,7 +1,7 @@
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.96"
+rust-version = "1.100"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/reth-etc/retc"
 
@@ -177,88 +177,89 @@ etc-network = { path = "crates/etc-network" }
 etc-node = { path = "crates/etc-node" }
 etc-sync = { path = "crates/etc-sync" }
 
-# Reth, release v2.11.0, as git dependencies (Reth is not published on crates.io): the one tag
-# every `reth-*` entry below names, also written in `reth-rev`, which scripts/check-reth-rev.sh
-# checks against this file and Cargo.lock. To move to another release, change the tag in all of
-# them, `reth-rev`, the evm2 revision and the patch block below (copied from the new release's
-# workspace manifest), and fix the code.
-# `reth-primitives-traits` is a crates.io dependency that Reth patches to a git revision below;
-# the patch must be copied verbatim or Reth's own crates fail to compile.
-reth-chain-state = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-chainspec = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
-reth-cli = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-cli-commands = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-cli-runner = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-cli-util = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-config = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
-reth-consensus = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
-reth-consensus-common = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
-reth-db = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false, features = ["mdbx"] }
-reth-db-api = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-db-common = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-dns-discovery = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-downloaders = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-e2e-test-utils = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-engine-primitives = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
-reth-engine-tree = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-eth-wire = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-ethereum-cli = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
-reth-ethereum-consensus = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
-reth-ethereum-engine-primitives = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
-reth-ethereum-forks = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
-reth-ethereum-primitives = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
-reth-etl = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-evm = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
-reth-evm-ethereum = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
-reth-execution-types = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
-reth-network = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-network-api = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-network-p2p = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-network-peers = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
-reth-node-api = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-node-builder = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-node-core = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-payload-primitives = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-primitives-traits = { version = "0.8.2", default-features = false }
-reth-provider = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-rpc = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-rpc-builder = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-rpc-convert = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-rpc-eth-api = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-rpc-eth-types = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
-reth-rpc-server-types = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-prune = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-stages = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-stages-api = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-stages-types = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
-reth-static-file = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-storage-api = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
-reth-storage-errors = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
-reth-tasks = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-tokio-util = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-tracing = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-transaction-pool = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-trie-common = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0", default-features = false }
-reth-trie = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
-reth-trie-db = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
+# Reth, release v2.12.1, as git dependencies (Reth is not published on crates.io): the one tag
+# every `reth-*` entry below and `jsonrpsee` name, also written in `reth-rev`, which
+# scripts/check-reth-rev.sh checks against this file and Cargo.lock. To move to another release,
+# change the tag in all of them and `reth-rev`, take the evm2, alloy and `reth-primitives-traits`
+# versions and any `[patch]` block from the new release's workspace manifest, and fix the code.
+reth-chain-state = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-chainspec = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1", default-features = false }
+reth-cli = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-cli-commands = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-cli-runner = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-cli-util = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-config = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1", default-features = false }
+reth-consensus = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1", default-features = false }
+reth-consensus-common = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1", default-features = false }
+reth-db = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1", default-features = false, features = ["mdbx"] }
+reth-db-api = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-db-common = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-dns-discovery = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-downloaders = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-e2e-test-utils = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-engine-primitives = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1", default-features = false }
+reth-engine-tree = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-eth-wire = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-ethereum-cli = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1", default-features = false }
+reth-ethereum-consensus = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1", default-features = false }
+reth-ethereum-engine-primitives = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1", default-features = false }
+reth-ethereum-forks = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1", default-features = false }
+reth-ethereum-primitives = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1", default-features = false }
+reth-etl = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-evm = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1", default-features = false }
+reth-evm-ethereum = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1", default-features = false }
+reth-execution-types = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1", default-features = false }
+reth-network = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-network-api = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-network-p2p = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-network-peers = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1", default-features = false }
+reth-node-api = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-node-builder = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-node-core = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-payload-primitives = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-primitives-traits = { version = "0.9.0", default-features = false }
+reth-provider = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-rpc = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-rpc-builder = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-rpc-convert = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-rpc-eth-api = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-rpc-eth-types = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1", default-features = false }
+reth-rpc-server-types = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-prune = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-stages = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-stages-api = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-stages-types = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1", default-features = false }
+reth-static-file = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-storage-api = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1", default-features = false }
+reth-storage-errors = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1", default-features = false }
+reth-storage-overlay = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-tasks = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-tokio-util = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-tracing = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-transaction-pool = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-trie-common = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1", default-features = false }
+reth-trie = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+reth-trie-db = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
 # The fixture runner of Reth's own tests, of the same release; only `eces-tests` uses it.
-ef-tests = { git = "https://github.com/paradigmxyz/reth", tag = "v2.11.0" }
+ef-tests = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1" }
+# Reth's vendored jsonrpsee, of the same release: its `RpcModule` is the one Reth's RPC builds.
+jsonrpsee = { git = "https://github.com/paradigmxyz/reth", tag = "v2.12.1", features = ["server"] }
 
-# evm2 (same revision and patch as Reth, see `[patch]` below).
-evm2 = { git = "https://github.com/alloy-rs/evm2", rev = "66687c18b34d3bdbb899f5eb7605070615c03475", default-features = false }
+# evm2 (same version as Reth).
+evm2 = { version = "1.0.0", default-features = false }
 
 # alloy (same versions as Reth).
 alloy-chains = { version = "0.2.33", default-features = false }
-alloy-consensus = { version = "2.5.0", default-features = false }
+alloy-consensus = { version = "2.7.0", default-features = false }
 alloy-eip7928 = { version = "0.4.10", default-features = false }
-alloy-eips = { version = "2.5.0", default-features = false }
-alloy-genesis = { version = "2.5.0", default-features = false }
-alloy-network = { version = "2.5.0", default-features = false }
+alloy-eips = { version = "2.7.0", default-features = false }
+alloy-genesis = { version = "2.7.0", default-features = false }
+alloy-network = { version = "2.7.0", default-features = false }
 alloy-primitives = { version = "1.6.1", default-features = false, features = ["map-foldhash"] }
-alloy-provider = { version = "2.5.0", default-features = false }
+alloy-provider = { version = "2.7.0", default-features = false }
 alloy-rlp = { version = "0.3.16", default-features = false, features = ["core-net"] }
-alloy-rpc-types-engine = { version = "2.5.0", default-features = false }
-alloy-rpc-types-eth = { version = "2.5.0", default-features = false }
+alloy-rpc-types-engine = { version = "2.7.0", default-features = false }
+alloy-rpc-types-eth = { version = "2.7.0", default-features = false }
 
 # misc
 auto_impl = "1"
@@ -267,7 +268,6 @@ dirs-next = "2"
 enr = { version = "0.14", default-features = false, features = ["rust-secp256k1"] }
 eyre = "0.6"
 futures = "0.3"
-jsonrpsee = { version = "0.26", features = ["server"] }
 memmap2 = "0.9"
 metrics = "0.24"
 parking_lot = "0.12"
@@ -283,18 +283,3 @@ tokio = { version = "1.52.3", default-features = false }
 tokio-stream = "0.1.11"
 tokio-util = { version = "0.7.11", features = ["rt"] }
 tracing = { version = "0.1.0", default-features = false, features = ["attributes"] }
-
-# evm2 is patched through its pre-transfer URL, which redirects to alloy-rs/evm2, because Cargo
-# rejects a patch from the same source. Copied from Reth's workspace manifest, without evm2-jit,
-# which nothing here uses: an unused patch stays in Cargo.lock and breaks offline vendoring.
-[patch."https://github.com/alloy-rs/evm2"]
-evm2 = { git = "https://github.com/DaniPopes/evm2", rev = "66687c18b34d3bdbb899f5eb7605070615c03475" }
-evm2-inspectors = { git = "https://github.com/DaniPopes/evm2", rev = "66687c18b34d3bdbb899f5eb7605070615c03475" }
-
-[patch.crates-io]
-# reth-core, copied from Reth's workspace manifest.
-reth-codecs = { git = "https://github.com/paradigmxyz/reth-core", rev = "275ce4cf5befeb9f1e8acd935ff2882d2d25fc61" }
-reth-codecs-derive = { git = "https://github.com/paradigmxyz/reth-core", rev = "275ce4cf5befeb9f1e8acd935ff2882d2d25fc61" }
-reth-primitives-traits = { git = "https://github.com/paradigmxyz/reth-core", rev = "275ce4cf5befeb9f1e8acd935ff2882d2d25fc61" }
-reth-rpc-traits = { git = "https://github.com/paradigmxyz/reth-core", rev = "275ce4cf5befeb9f1e8acd935ff2882d2d25fc61" }
-reth-zstd-compressors = { git = "https://github.com/paradigmxyz/reth-core", rev = "275ce4cf5befeb9f1e8acd935ff2882d2d25fc61" }

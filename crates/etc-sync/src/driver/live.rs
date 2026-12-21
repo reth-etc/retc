@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{link::unix_now, local::LocalOutcome};
 use alloy_consensus::{BlockHeader, Header};
-use alloy_eips::merge::ALLOWED_FUTURE_BLOCK_TIME_SECONDS;
+use alloy_eips::{merge::ALLOWED_FUTURE_BLOCK_TIME_SECONDS, BlockNumHash};
 use alloy_primitives::{
     map::{B256Map, B256Set},
     Address, B256, U128, U256,
@@ -139,10 +139,18 @@ where
             .min(MAX_ANCESTORS - count)
             .min(missing_number)
             .min(missing_number - floor + 1);
-        let Ok(batch) = timeout(FETCH_TIMEOUT, blocks.get_full_block_range(missing, batch)).await
-        else {
-            debug!(target: "etc::driver", %peer, %missing, "no peer served the ancestors of an announced block");
-            return FetchOutcome::Unavailable;
+        let start = BlockNumHash::new(missing_number, missing);
+        let batch = match timeout(FETCH_TIMEOUT, blocks.get_full_block_range(start, batch)).await {
+            Ok(Ok(batch)) => batch,
+            // The parent hash names a header at another height: the announced chain is invalid.
+            Ok(Err(mismatch)) => {
+                debug!(target: "etc::driver", %peer, %missing, expected = missing_number, actual = mismatch.header.number(), "an ancestor of an announced block is at the wrong height");
+                return FetchOutcome::Unavailable;
+            }
+            Err(_) => {
+                debug!(target: "etc::driver", %peer, %missing, "no peer served the ancestors of an announced block");
+                return FetchOutcome::Unavailable;
+            }
         };
         // One blocking task for the whole batch, not one per ancestor: the lookup stores a
         // computed total difficulty, which is a write.

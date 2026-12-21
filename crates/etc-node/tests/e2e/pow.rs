@@ -1829,6 +1829,7 @@ fn heal_as_startup(data_dir: &ChainPath<DataDirPath>) -> eyre::Result<(Unwinds, 
         chain_spec(),
         StaticFileProvider::read_write(data_dir.static_files())?,
         RocksDBProvider::builder(data_dir.rocksdb()).with_default_tables().build()?,
+        reth_storage_overlay::OverlayManager::default(),
         reth_tasks::Runtime::test(),
     )?;
     let unwinds = factory.check_consistency()?;

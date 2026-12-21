@@ -8,18 +8,18 @@
 #
 # Usage: scripts/check-reth-rev.sh
 #
-# `reth-rev` holds `<tag> <commit sha>`, for example `v2.11.0 b9abbcc1...`. Exits non-zero, with
+# `reth-rev` holds `<tag> <commit sha>`, for example `v2.12.1 749867fe...`. Exits non-zero, with
 # the reason, when
 #   * reth-rev is not a tag and a full 40-hex commit SHA,
-#   * a `reth-*` or `ef-tests` entry of Cargo.toml is not a git dependency on paradigmxyz/reth at
-#     that tag (a `path` dependency, another tag or a branch), or there is none,
-#   * a workspace member's Cargo.toml names a Reth dependency (`ef-tests` included) by anything
-#     but `workspace = true`, or
+#   * a `reth-*`, `ef-tests` or `jsonrpsee` (Reth's vendored copy) entry of Cargo.toml is not a git
+#     dependency on paradigmxyz/reth at that tag (a `path` dependency, another tag or a branch), or
+#     there is none,
+#   * a workspace member's Cargo.toml names one of them by anything but `workspace = true`, or
 #   * Cargo.lock resolves Reth to anything but that tag at that commit.
 #
 # To move to another release: put its tag and commit in reth-rev, change the tag in Cargo.toml,
-# copy the evm2 and reth-core revisions of the release's own workspace manifest, run `cargo update`
-# as needed, and fix the code.
+# take the evm2, alloy and reth-core (`reth-primitives-traits`) versions and any `[patch]` block of
+# the release's own workspace manifest, run `cargo update` as needed, and fix the code.
 
 set -euo pipefail
 
@@ -34,15 +34,15 @@ fail() {
 [[ -f reth-rev ]] || fail "$root/reth-rev is missing"
 read -r tag sha extra < reth-rev || true
 [[ -z "${extra:-}" && "${tag:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "${sha:-}" =~ ^[0-9a-f]{40}$ ]] ||
-  fail "reth-rev must hold '<tag> <40-hex commit sha>', for example 'v2.11.0 <sha>'"
+  fail "reth-rev must hold '<tag> <40-hex commit sha>', for example 'v2.12.1 <sha>'"
 
 repo="https://github.com/paradigmxyz/reth"
 
-# Every `reth-*` entry of [workspace.dependencies] that is not the crates.io one (`version = ...`,
-# patched to reth-core in Cargo.toml), and `ef-tests` (Reth's fixture runner), must read
+# Every `reth-*` entry of [workspace.dependencies] that is not a crates.io one (`version = ...`,
+# from reth-core), `ef-tests` (Reth's fixture runner) and `jsonrpsee` must read
 # `git = "<repo>", tag = "<tag>"`.
 entries="$(awk '/^\[/ { in_deps = ($0 == "[workspace.dependencies]") } in_deps' Cargo.toml |
-  grep -E '^(reth-[a-z0-9-]+|ef-tests) *= *\{' | grep -v 'version *=' || true)"
+  grep -E '^(reth-[a-z0-9-]+|ef-tests|jsonrpsee) *= *\{' | grep -v 'version *=' || true)"
 [[ -n "$entries" ]] || fail "Cargo.toml has no Reth dependency"
 bad="$(grep -v -F "git = \"$repo\", tag = \"$tag\"" <<< "$entries" || true)"
 if [[ -n "$bad" ]]; then
@@ -52,7 +52,7 @@ fi
 
 # The members take Reth from the workspace table, never with a version, path, git or tag of
 # their own.
-members="$(grep -E '^(reth-[a-z0-9-]+|ef-tests) *=' crates/*/Cargo.toml bin/*/Cargo.toml |
+members="$(grep -E '^(reth-[a-z0-9-]+|ef-tests|jsonrpsee) *=' crates/*/Cargo.toml bin/*/Cargo.toml |
   grep -v 'workspace *= *true' || true)"
 if [[ -n "$members" ]]; then
   echo "$members" >&2

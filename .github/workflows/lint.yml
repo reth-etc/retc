@@ -171,10 +171,10 @@ jobs:
         with:
           persist-credentials: false
       # Keep in sync with `rust-version` in Cargo.toml.
-      - name: Install Rust 1.96
+      - name: Install Rust 1.100
         run: |
-          rustup toolchain install 1.96 --profile minimal
-          rustup default 1.96
+          rustup toolchain install 1.100 --profile minimal
+          rustup default 1.100
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-bin: false

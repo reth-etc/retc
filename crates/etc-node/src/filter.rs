@@ -7,14 +7,15 @@
 
 use alloy_primitives::B256;
 use alloy_rpc_types_eth::{Filter, FilterBlockOption, Log};
+use etc_mining::methods::call;
 use jsonrpsee::{
-    core::{params::ArrayParams, server::MethodsError, traits::IdProvider},
-    rpc_params,
+    core::traits::IdProvider,
     types::{error::INTERNAL_ERROR_CODE, ErrorObjectOwned, SubscriptionId},
     Methods, RpcModule,
 };
 use reth_provider::{BlockHashReader, BlockNumReader, HeaderProvider, ProviderResult};
 use reth_rpc_eth_types::EthSubscriptionIdProvider;
+use serde::Serialize;
 use serde_json::Value;
 use std::{
     collections::{HashMap, VecDeque},
@@ -80,22 +81,22 @@ pub fn filter_module<C: CanonicalChain>(reth: Methods, chain: C) -> RpcModule<()
     let filters = Filters { reth, chain, installed: Mutex::default() };
     let mut module = RpcModule::new(filters);
     module
-        .register_method("eth_newBlockFilter", |_, filters, _| filters.install(None))
+        .register_method("eth_newBlockFilter", |_, filters| filters.install(None))
         .expect("a method registered once in a new module");
     module
-        .register_async_method("eth_newFilter", |params, filters, _| async move {
+        .register_async_method("eth_newFilter", |params, filters| async move {
             let filter: Filter = params.one()?;
             if filter.get_block_hash().is_some() {
-                return forward(&filters.reth, "eth_newFilter", rpc_params![filter]).await;
+                return forward(&filters.reth, "eth_newFilter", (filter,)).await;
             }
             filters.install(Some(filter)).map(Value::String)
         })
         .expect("a method registered once in a new module");
     module
-        .register_async_method("eth_getFilterChanges", |params, filters, _| async move {
+        .register_async_method("eth_getFilterChanges", |params, filters| async move {
             let id: Value = params.one()?;
             let Some(changes) = filters.changes(id.as_str()) else {
-                return forward(&filters.reth, "eth_getFilterChanges", rpc_params![id]).await;
+                return forward(&filters.reth, "eth_getFilterChanges", (id,)).await;
             };
             let (blocks, log) = changes.map_err(internal)?;
             let Some(filter) = log else {
@@ -106,22 +107,21 @@ pub fn filter_module<C: CanonicalChain>(reth: Methods, chain: C) -> RpcModule<()
         })
         .expect("a method registered once in a new module");
     module
-        .register_async_method("eth_getFilterLogs", |params, filters, _| async move {
+        .register_async_method("eth_getFilterLogs", |params, filters| async move {
             let id: Value = params.one()?;
             match filters.criteria(id.as_str()) {
-                Some(Some(filter)) => forward(&filters.reth, "eth_getLogs", rpc_params![filter]),
-                _ => forward(&filters.reth, "eth_getFilterLogs", rpc_params![id]),
+                Some(Some(filter)) => forward(&filters.reth, "eth_getLogs", (filter,)).await,
+                _ => forward(&filters.reth, "eth_getFilterLogs", (id,)).await,
             }
-            .await
         })
         .expect("a method registered once in a new module");
     module
-        .register_async_method("eth_uninstallFilter", |params, filters, _| async move {
+        .register_async_method("eth_uninstallFilter", |params, filters| async move {
             let id: Value = params.one()?;
             if id.as_str().is_some_and(|id| filters.lock().remove(id).is_some()) {
                 return Ok(Value::Bool(true));
             }
-            forward(&filters.reth, "eth_uninstallFilter", rpc_params![id]).await
+            forward(&filters.reth, "eth_uninstallFilter", (id,)).await
         })
         .expect("a method registered once in a new module");
     module.remove_context()
@@ -196,7 +196,7 @@ impl<C: CanonicalChain> Filters<C> {
         }
         filter.block_option =
             FilterBlockOption::Range { from_block: Some(from.into()), to_block: Some(to.into()) };
-        let logs = forward(&self.reth, "eth_getLogs", rpc_params![filter]).await?;
+        let logs = forward(&self.reth, "eth_getLogs", (filter,)).await?;
         let mut logs: Vec<Log> = serde_json::from_value(logs).map_err(internal)?;
         logs.retain(|log| {
             let number = log.block_number.and_then(|n| n.checked_sub(first.0));
@@ -232,12 +232,9 @@ fn advance(
 async fn forward(
     reth: &Methods,
     method: &str,
-    params: ArrayParams,
+    params: impl Serialize,
 ) -> Result<Value, ErrorObjectOwned> {
-    reth.call(method, params).await.map_err(|err| match err {
-        MethodsError::JsonRpc(err) => err,
-        err => internal(err),
-    })
+    call(reth, method, params).await
 }
 
 fn internal(err: impl ToString) -> ErrorObjectOwned {
@@ -285,7 +282,7 @@ mod tests {
     fn reth(chain: TestChain) -> Methods {
         let mut module = RpcModule::new(());
         module
-            .register_method("eth_getLogs", move |params, _, _| {
+            .register_method("eth_getLogs", move |params, _| {
                 let filter: Filter = params.one().unwrap();
                 let (from, to) = bounds(&filter);
                 let (from, to) = (from.unwrap(), to.unwrap());
@@ -302,7 +299,7 @@ mod tests {
             })
             .unwrap();
         for method in ["eth_newFilter", "eth_getFilterChanges", "eth_uninstallFilter"] {
-            module.register_method(method, |_, _, _| "reth").unwrap();
+            module.register_method(method, |_, _| "reth").unwrap();
         }
         module.into()
     }
@@ -316,7 +313,7 @@ mod tests {
     }
 
     async fn call(module: &RpcModule<()>, method: &str, params: Value) -> Value {
-        module.call(method, params.as_array().unwrap().as_slice()).await.unwrap()
+        etc_mining::methods::call(&module.clone().into(), method, params).await.unwrap()
     }
 
     async fn changes(module: &RpcModule<()>, id: &Value) -> Value {

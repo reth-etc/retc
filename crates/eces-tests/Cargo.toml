@@ -33,6 +33,7 @@ eces-tests = [
     "dep:reth-evm",
     "dep:reth-primitives-traits",
     "dep:reth-provider",
+    "dep:reth-storage-overlay",
     "dep:reth-tasks",
     "dep:reth-trie",
     "dep:reth-trie-common",
@@ -57,6 +58,7 @@ reth-ethereum-primitives = { workspace = true, optional = true }
 reth-evm = { workspace = true, optional = true }
 reth-primitives-traits = { workspace = true, optional = true }
 reth-provider = { workspace = true, optional = true, features = ["test-utils"] }
+reth-storage-overlay = { workspace = true, optional = true }
 reth-tasks = { workspace = true, optional = true }
 reth-trie = { workspace = true, optional = true }
 reth-trie-common = { workspace = true, optional = true }
