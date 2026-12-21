@@ -1,0 +1,271 @@
+# Lint the workspace on every push and pull request, with the checks of Reth's lint workflow.
+#
+# The nightly jobs share one toolchain, pinned by date in NIGHTLY (the one Reth's lint workflow
+# pins), so a nightly release cannot turn them red on its own.
+#
+# Jobs:
+#
+#   fmt: `cargo fmt --all --check`. rustfmt.toml mirrors Reth's and sets options only nightly
+#     rustfmt applies.
+#   clippy: as Reth runs it, with `--all-features` (which also turns on the ECES harness of
+#     `eces-tests`) and with the default features. Warnings are denied for Retc's own crates only:
+#     the flags after `--` reach the workspace members, not the Reth crates.
+#   docs: rustdoc as Reth's `cargo docs --document-private-items` (its alias for `doc --workspace
+#     --all-features --no-deps`), with Reth's RUSTDOCFLAGS and warnings denied.
+#   udeps: no unused dependency in any crate of the workspace, with all features (cargo-udeps).
+#   typos: spelling in code, comments and docs (typos.toml).
+#   check-toml: the TOML files are formatted as dprint.json says (dprint).
+#   deny: advisories, licenses, banned crates and sources of the dependency graph (cargo-deny,
+#     deny.toml).
+#   msrv: the binary builds with the `rust-version` of Cargo.toml, warnings denied.
+#   crate-checks: every crate of the workspace checks on its own, with its default features
+#     (cargo-hack), in one job: Reth splits it in three, Retc has a dozen crates.
+#   feature-propagation: a crate's feature turns on the same feature of its dependencies
+#     (zepter, .config/zepter.yaml).
+#   no-test-deps: the shipped binary's normal dependency graph has no arbitrary or proptest (as
+#     Reth's job) and no `test-utils` feature of any crate, so test-only API never ships.
+#   lint success: one status that is green when every job above is, for branch protection.
+
+name: lint
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: 1
+  CARGO_PROFILE_DEV_DEBUG: 0
+  NIGHTLY: nightly-2026-11-18
+
+jobs:
+  fmt:
+    name: fmt
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install nightly rustfmt
+        run: |
+          rustup toolchain install "$NIGHTLY" --profile minimal --component rustfmt
+          rustup default "$NIGHTLY"
+      - name: Run fmt
+        run: cargo fmt --all --check
+
+  clippy:
+    name: clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install nightly clippy
+        run: |
+          rustup toolchain install "$NIGHTLY" --profile minimal --component clippy
+          rustup default "$NIGHTLY"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: false
+          cache-on-failure: true
+      - run: cargo clippy --workspace --lib --examples --tests --benches --all-features --locked -- -D warnings
+      - run: cargo clippy --workspace --lib --examples --tests --benches --locked -- -D warnings
+
+  docs:
+    name: docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install nightly
+        run: |
+          rustup toolchain install "$NIGHTLY" --profile minimal
+          rustup default "$NIGHTLY"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: false
+          cache-on-failure: true
+      - run: cargo doc --workspace --all-features --no-deps --document-private-items --locked
+        env:
+          RUSTDOCFLAGS: --cfg docsrs --show-type-layout --generate-link-to-definition --enable-index-page -Zunstable-options -D warnings
+
+  udeps:
+    name: udeps
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install nightly
+        run: |
+          rustup toolchain install "$NIGHTLY" --profile minimal
+          rustup default "$NIGHTLY"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: false
+          cache-on-failure: true
+      - name: Install cargo-udeps
+        uses: taiki-e/install-action@41049aa56687c35e0afa74eed4f09cec4f9afabf # v2.85.2
+        with:
+          tool: cargo-udeps@0.1.61
+          checksum: true
+          fallback: none
+      - run: cargo udeps --workspace --lib --examples --tests --benches --all-features --locked
+
+  typos:
+    name: typos
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: crate-ci/typos@aca895bf05aec0cb7dffa6f94495e923224d9f17 # v1.46.2
+
+  check-toml:
+    name: check-toml
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run dprint
+        uses: dprint/check@371a959e3c77f34a76a03d2c50df2e3f2302d016 # v2.6
+        with:
+          config-path: dprint.json
+
+  deny:
+    name: cargo deny check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          rust-version: ${{ env.NIGHTLY }}
+          command: check all
+          arguments: --all-features
+
+  msrv:
+    name: MSRV
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Keep in sync with `rust-version` in Cargo.toml.
+      - name: Install Rust 1.96
+        run: |
+          rustup toolchain install 1.96 --profile minimal
+          rustup default 1.96
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: false
+          cache-on-failure: true
+      - run: cargo build --bin retc --workspace --locked
+        env:
+          RUSTFLAGS: -D warnings
+
+  crate-checks:
+    name: crate-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Install cargo-hack
+        uses: taiki-e/install-action@41049aa56687c35e0afa74eed4f09cec4f9afabf # v2.85.2
+        with:
+          tool: cargo-hack@0.6.45
+          checksum: true
+          fallback: none
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: false
+          cache-on-failure: true
+      - run: cargo hack check --workspace
+
+  feature-propagation:
+    name: feature-propagation
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: taiki-e/cache-cargo-install-action@9ee83daaa7b96a6fab930949ecf1122bba04a389 # v3.0.8
+        with:
+          tool: zepter@1.88.2
+      - name: Eagerly pull dependencies
+        run: cargo metadata --format-version=1 --locked > /dev/null
+      - run: zepter run check
+
+  no-test-deps:
+    name: no-test-deps
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Ensure no arbitrary or proptest dependency on default build
+        run: cargo tree --locked --package retc -e=features,no-dev | grep -Eq "arbitrary|proptest" && exit 1 || exit 0
+      - name: No test-utils in the binary
+        run: |
+          if cargo tree --locked -e features --edges normal -p retc | grep test-utils; then
+            echo "::error::a test-utils feature reaches the retc binary (see the lines above)"
+            exit 1
+          fi
+
+  lint-success:
+    name: lint success
+    runs-on: ubuntu-latest
+    if: always()
+    needs:
+      - fmt
+      - clippy
+      - docs
+      - udeps
+      - typos
+      - check-toml
+      - deny
+      - msrv
+      - crate-checks
+      - feature-propagation
+      - no-test-deps
+    timeout-minutes: 30
+    steps:
+      - name: Decide whether the needed jobs succeeded or failed
+        uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}
