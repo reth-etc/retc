@@ -81,21 +81,21 @@ where
         register_work_methods(&mut module);
         // A hex quantity, unlike `eth_getHashrate`.
         module
-            .register_method("eth_hashrate", |_, ctx, _| {
+            .register_method("eth_hashrate", |_, ctx| {
                 Ok::<_, ErrorObjectOwned>(U64::from(ctx.hashrate.total()))
             })
             .expect("a method registered once in a new module");
         module
-            .register_method("eth_getHashrate", |_, ctx, _| {
+            .register_method("eth_getHashrate", |_, ctx| {
                 Ok::<_, ErrorObjectOwned>(ctx.hashrate.total())
             })
             .expect("a method registered once in a new module");
         module
-            .register_method("eth_mining", |_, ctx, _| *ctx.mining.borrow())
+            .register_method("eth_mining", |_, ctx| *ctx.mining.borrow())
             .expect("a method registered once in a new module");
         for name in ["eth_coinbase", "eth_etherbase"] {
             module
-                .register_method(name, |_, ctx, _| {
+                .register_method(name, |_, ctx| {
                     ctx.etherbase.ok_or_else(|| server_error(NO_ETHERBASE_MESSAGE))
                 })
                 .expect("a method registered once in a new module");
@@ -107,7 +107,7 @@ where
     pub fn miner_module(&self) -> RpcModule<()> {
         let mut module = RpcModule::new(self.ctx.clone());
         module
-            .register_method("miner_setGasPrice", |params, ctx, _| {
+            .register_method("miner_setGasPrice", |params, ctx| {
                 let price: U128 = params.one()?;
                 ctx.set_gas_price(price.to::<u128>());
                 Ok::<_, ErrorObjectOwned>(true)
@@ -148,7 +148,7 @@ where
     Pool: TransactionPool + 'static,
 {
     module
-        .register_method("eth_getWork", |params, ctx, _| {
+        .register_method("eth_getWork", |params, ctx| {
             if params.sequence().next::<serde_json::Value>().is_ok() {
                 return Err(ErrorObject::owned(INVALID_PARAMS_CODE, TOO_MANY_ARGUMENTS, None::<()>));
             }
@@ -156,13 +156,13 @@ where
         })
         .expect("a method registered once in a new module");
     module
-        .register_async_method("eth_submitWork", |params, ctx, _| async move {
+        .register_async_method("eth_submitWork", |params, ctx| async move {
             let (nonce, pow_hash, mix_hash): (B64, B256, B256) = params.parse()?;
             Ok::<_, ErrorObjectOwned>(ctx.submitter.submit(pow_hash, nonce, mix_hash).await)
         })
         .expect("a method registered once in a new module");
     module
-        .register_method("eth_submitHashrate", |params, ctx, _| {
+        .register_method("eth_submitHashrate", |params, ctx| {
             // A `U64` takes a quantity or a JSON number and refuses a larger rate as invalid
             // parameters.
             let (rate, id): (U64, B256) = params.parse()?;
@@ -250,11 +250,7 @@ mod tests {
         method: &str,
         params: serde_json::Value,
     ) -> Result<T, ErrorObjectOwned> {
-        match module.call::<_, T>(method, params.as_array().unwrap().as_slice()).await {
-            Ok(value) => Ok(value),
-            Err(jsonrpsee::core::server::MethodsError::JsonRpc(err)) => Err(err),
-            Err(other) => panic!("not a call error: {other:?}"),
-        }
+        crate::methods::call(&module.clone().into(), method, params).await
     }
 
     #[tokio::test]

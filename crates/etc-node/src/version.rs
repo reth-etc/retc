@@ -9,7 +9,7 @@
 
 use reth_node_core::{
     args::{DefaultPayloadBuilderValues, DefaultTraceValues},
-    version::{default_reth_version_metadata, try_init_version_metadata, RethCliVersionConsts},
+    version::{try_init_version_metadata, unknown_version_metadata, RethCliVersionConsts},
 };
 use std::borrow::Cow;
 
@@ -20,6 +20,17 @@ pub const CLIENT_NAME: &str = "retc";
 /// The name Retc shows to a person, capitalised as Reth's `Reth`: `--version`, the startup lines
 /// and the Engine API client name.
 pub const DISPLAY_NAME: &str = "Retc";
+
+/// What Reth reports of itself: its version, with the commit `reth-rev` pins, since Reth's crates
+/// no longer stamp their own (its binaries do).
+pub(crate) fn reth_version_metadata() -> RethCliVersionConsts {
+    let sha = include_str!("../../../reth-rev").split_whitespace().nth(1).unwrap_or("unknown");
+    RethCliVersionConsts {
+        vergen_git_sha_long: Cow::Borrowed(sha),
+        vergen_git_sha: Cow::Borrowed(abbreviate(sha, 8)),
+        ..unknown_version_metadata()
+    }
+}
 
 /// What Retc knows about its own build. `bin/retc/build.rs` produces it, `bin/retc/src/main.rs`
 /// passes it to [`init_identity`].
@@ -92,7 +103,7 @@ fn extra_data(pkg_version: &str) -> String {
 ///
 /// If something has read or set the version metadata already.
 pub fn init_identity(build: BuildInfo) -> eyre::Result<()> {
-    let metadata = retc_version_metadata(&build, &default_reth_version_metadata());
+    let metadata = retc_version_metadata(&build, &reth_version_metadata());
     let extra_data = metadata.extra_data.to_string();
     if try_init_version_metadata(metadata).is_err() {
         eyre::bail!("the version metadata was set before Retc's identity");
@@ -109,7 +120,7 @@ pub fn init_identity(build: BuildInfo) -> eyre::Result<()> {
     Ok(())
 }
 
-/// `Retc 0.1.0-c960ab3 (Reth 2.11.0-b9abbcc)`: Retc's version and the Reth it is built on, for
+/// `Retc 0.1.0-c960ab3 (Reth 2.12.1-749867f)`: Retc's version and the Reth it is built on, for
 /// the startup line. `retc` is what the process reports (`version_metadata()`), `reth` what Reth
 /// reports of itself.
 pub fn client_version_of(retc: &RethCliVersionConsts, reth: &RethCliVersionConsts) -> String {
@@ -135,7 +146,7 @@ mod tests {
     };
 
     fn metadata() -> RethCliVersionConsts {
-        retc_version_metadata(&BUILD, &default_reth_version_metadata())
+        retc_version_metadata(&BUILD, &reth_version_metadata())
     }
 
     #[test]
@@ -160,7 +171,7 @@ mod tests {
 
     #[test]
     fn the_long_version_names_the_reth_it_is_built_on() {
-        let reth = default_reth_version_metadata();
+        let reth = reth_version_metadata();
         let meta = metadata();
         let line = meta.long_version.lines().last().unwrap();
         let (version, sha) = (&reth.cargo_pkg_version, &reth.vergen_git_sha_long);
@@ -181,7 +192,7 @@ mod tests {
     #[test]
     fn a_build_outside_a_git_checkout_reports_unknown() {
         let build = BuildInfo { git_sha: "unknown", ..BUILD };
-        let meta = retc_version_metadata(&build, &default_reth_version_metadata());
+        let meta = retc_version_metadata(&build, &reth_version_metadata());
         assert_eq!(meta.p2p_client_version, "retc/v0.1.0-unknown/aarch64-apple-darwin");
         assert_eq!(meta.short_version, "0.1.0 (unknown)");
         assert_eq!(meta.vergen_git_sha, "unknown");
@@ -189,7 +200,7 @@ mod tests {
 
     #[test]
     fn the_startup_line_names_retc_and_reth_each_once() {
-        let reth = default_reth_version_metadata();
+        let reth = reth_version_metadata();
         let line = client_version_of(&metadata(), &reth);
         let sha = abbreviate(&reth.vergen_git_sha_long, 7);
         assert_eq!(line, format!("Retc 0.1.0-c960ab3 (Reth {}-{sha})", reth.cargo_pkg_version));

@@ -158,7 +158,8 @@ pub fn run_case(case: &BlockchainTest) -> Result<Vec<KnownFailure>, String> {
 
 /// The genesis block of the fixture, whose hash and encoding must be the fixture's.
 fn genesis_block(case: &BlockchainTest) -> Result<RecoveredBlock<Block>, String> {
-    let fixture: SealedHeader = case.genesis_block_header.clone().into();
+    let fixture =
+        SealedHeader::try_from(case.genesis_block_header.clone()).map_err(|err| err.to_string())?;
     let header = SealedHeader::seal_slow(fixture.header().clone());
     if header.hash() != fixture.hash() {
         return Err(format!(
@@ -433,6 +434,7 @@ fn create_test_provider_factory(
             .build()
             .expect("static file provider"),
         SHARED_ROCKSDB.clone(),
+        reth_storage_overlay::OverlayManager::default(),
         SHARED_RUNTIME.clone(),
     )
     .expect("failed to create test provider factory");

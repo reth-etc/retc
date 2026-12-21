@@ -5,6 +5,7 @@
 pub mod config;
 pub mod gate;
 pub mod hashrate;
+pub mod methods;
 pub mod pending;
 pub mod price;
 pub mod rpc;

@@ -62,7 +62,7 @@ where
         let oracle = oracle.clone();
         // The reads hit the database and recover senders, so they run off the async workers.
         module
-            .register_blocking_method(method, move |_, _, _| {
+            .register_blocking_method(method, move |_, _| {
                 oracle.suggest().map_err(|err| {
                     ErrorObjectOwned::owned(INTERNAL_ERROR_CODE, err.to_string(), None::<()>)
                 })
@@ -201,7 +201,7 @@ mod tests {
     use alloy_consensus::{Header, TxLegacy, EMPTY_OMMER_ROOT_HASH, EMPTY_ROOT_HASH};
     use alloy_primitives::{Address, Signature};
     use etc_engine::test_utils::{test_factory, TestFactory};
-    use jsonrpsee::rpc_params;
+    use etc_mining::methods::call;
     use reth_ethereum_primitives::{Block, BlockBody, Transaction, TransactionSigned};
     use reth_primitives_traits::{RecoveredBlock, SealedHeader};
     use reth_provider::BlockWriter;
@@ -270,7 +270,7 @@ mod tests {
     }
 
     async fn suggestion(module: &RpcModule<()>, method: &str) -> U256 {
-        module.call(method, rpc_params![]).await.unwrap()
+        call(&module.clone().into(), method, ()).await.unwrap()
     }
 
     fn module(blocks: &[Vec<(Address, u64)>], default: U256) -> RpcModule<()> {

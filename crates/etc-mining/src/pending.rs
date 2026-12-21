@@ -2,12 +2,14 @@
 //! answer the block the node is building on its head, the template in the
 //! [`CurrentTemplate`](crate::work::WorkRegistry::subscribe_template) slot, unsealed.
 
-use crate::work::Template;
+use crate::{
+    methods::{call, internal},
+    work::Template,
+};
 use alloy_eips::BlockNumberOrTag;
 use alloy_rpc_types_eth::BlockTransactionsKind;
 use jsonrpsee::{
-    core::{server::MethodsError, traits::ToRpcParams},
-    types::{error::INTERNAL_ERROR_CODE, ErrorObjectOwned, Params},
+    types::{ErrorObjectOwned, Params},
     Methods, RpcModule,
 };
 use reth_ethereum_primitives::EthPrimitives;
@@ -36,7 +38,7 @@ where
 {
     let mut module = RpcModule::new(Pending { reth, template, converter });
     module
-        .register_async_method(GET_BLOCK_BY_NUMBER, |params, pending, _| async move {
+        .register_async_method(GET_BLOCK_BY_NUMBER, |params, pending| async move {
             let mut seq = params.sequence();
             let pending_full = match (seq.next::<BlockNumberOrTag>(), seq.next::<bool>()) {
                 (Ok(BlockNumberOrTag::Pending), Ok(full)) => Some(full),
@@ -57,7 +59,7 @@ where
         })
         .expect("a method registered once in a new module");
     module
-        .register_async_method(GET_HEADER_BY_NUMBER, |params, pending, _| async move {
+        .register_async_method(GET_HEADER_BY_NUMBER, |params, pending| async move {
             let is_pending = matches!(
                 params.sequence().next::<BlockNumberOrTag>(),
                 Ok(BlockNumberOrTag::Pending)
@@ -95,20 +97,7 @@ impl<C> Pending<C> {
         params: &Params<'static>,
     ) -> Result<Box<RawValue>, ErrorObjectOwned> {
         let raw = params.as_str().map(|json| RawValue::from_string(json.to_owned()));
-        let raw = RawParams(raw.transpose().map_err(internal)?);
-        self.reth.call(method, raw).await.map_err(|err| match err {
-            MethodsError::JsonRpc(err) => err,
-            err => internal(err),
-        })
-    }
-}
-
-/// Parameters passed on as they arrived.
-struct RawParams(Option<Box<RawValue>>);
-
-impl ToRpcParams for RawParams {
-    fn to_rpc_params(self) -> Result<Option<Box<RawValue>>, serde_json::Error> {
-        Ok(self.0)
+        call(&self.reth, method, raw.transpose().map_err(internal)?).await
     }
 }
 
@@ -121,10 +110,6 @@ fn unsealed(mut value: Value) -> Result<Box<RawValue>, ErrorObjectOwned> {
         }
     }
     serde_json::value::to_raw_value(&value).map_err(internal)
-}
-
-fn internal(err: impl ToString) -> ErrorObjectOwned {
-    ErrorObjectOwned::owned(INTERNAL_ERROR_CODE, err.to_string(), None::<()>)
 }
 
 #[cfg(test)]
@@ -140,7 +125,7 @@ mod tests {
     use reth_e2e_test_utils::wallet::test_signer;
     use reth_ethereum_primitives::{Block, BlockBody, Receipt, TransactionSigned};
     use reth_evm::{EvmEnvFor, TxEnvFor};
-    use reth_primitives_traits::{Recovered, RecoveredBlock, SealedBlock, SealedHeader};
+    use reth_primitives_traits::{Recovered, RecoveredBlock, SealedHeader};
     use reth_rpc_convert::{
         transaction::ConvertReceiptInput, FromConsensusHeader, FromConsensusTx, RpcHeader, RpcLog,
         RpcReceipt, RpcTransaction, RpcTxReq,
@@ -214,7 +199,7 @@ mod tests {
         fn convert_receipts_with_block(
             &self,
             _: Vec<ConvertReceiptInput<'_, EthPrimitives>>,
-            _: &SealedBlock<Block>,
+            _: &RecoveredBlock<Block>,
         ) -> Result<Vec<RpcReceipt<Ethereum>>, TestError> {
             Err(TestError)
         }
@@ -233,7 +218,7 @@ mod tests {
         let mut module = RpcModule::new(());
         for method in [GET_BLOCK_BY_NUMBER, GET_HEADER_BY_NUMBER] {
             module
-                .register_method(method, move |params, _, _| {
+                .register_method(method, move |params, _| {
                     let params: Value = params.parse().unwrap();
                     json!({
                         "method": method,
@@ -289,8 +274,7 @@ mod tests {
     }
 
     async fn call(module: &RpcModule<()>, method: &str, params: Value) -> Value {
-        let params = params.as_array().unwrap().clone();
-        module.call::<_, Value>(method, params).await.unwrap()
+        crate::methods::call(&module.clone().into(), method, params).await.unwrap()
     }
 
     #[tokio::test]
@@ -337,9 +321,12 @@ mod tests {
     #[tokio::test]
     async fn latest_is_forwarded_untouched() {
         let module = module_with(Some(template()));
-        let params = vec![json!("latest"), json!(false)];
-        let wrapped = module.call::<_, Box<RawValue>>(GET_BLOCK_BY_NUMBER, params.clone()).await;
-        let direct = reth().call::<_, Box<RawValue>>(GET_BLOCK_BY_NUMBER, params).await;
+        let params = json!(["latest", false]);
+        let forwarded = |methods: Methods, params| async move {
+            crate::methods::call::<Box<RawValue>>(&methods, GET_BLOCK_BY_NUMBER, params).await
+        };
+        let wrapped = forwarded(module.into(), params.clone()).await;
+        let direct = forwarded(reth(), params).await;
         assert_eq!(wrapped.unwrap().get(), direct.unwrap().get());
     }
 

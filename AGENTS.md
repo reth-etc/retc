@@ -14,7 +14,7 @@ The jobs of lint.yml that run locally, from the repository root (CI runs the nig
 - typos: `typos`.
 - check-toml: `dprint check` (`dprint fmt` fixes).
 - deny: `cargo deny --all-features check all`.
-- msrv: `cargo +1.96 build --bin retc --workspace --locked` with `RUSTFLAGS="-D warnings"`.
+- msrv: `cargo +1.100 build --bin retc --workspace --locked` with `RUSTFLAGS="-D warnings"`.
 - crate-checks: `cargo hack check --workspace`.
 - feature-propagation: `zepter run check` (`zepter` fixes).
 - no-test-deps: `cargo tree --package retc -e=features,no-dev | grep -E "arbitrary|proptest"` and `cargo tree -e features --edges normal -p retc | grep test-utils` print nothing.

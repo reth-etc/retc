@@ -44,7 +44,7 @@ What the design gives, as the code and its tests show:
 
 ## Building
 
-Requirements: Rust 1.96 or newer and network access to github.com and crates.io. Retc builds against a published Reth release (tag and commit in [`reth-rev`](reth-rev)), which Cargo fetches as git dependencies; no checkout of Reth is needed.
+Requirements: Rust 1.100 or newer and network access to github.com and crates.io. Retc builds against a published Reth release (tag and commit in [`reth-rev`](reth-rev)), which Cargo fetches as git dependencies; no checkout of Reth is needed.
 
 ```sh
 cargo check --workspace
