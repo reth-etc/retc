@@ -43,7 +43,13 @@ reth-tracing.workspace = true
 [features]
 default = ["std"]
 # Exposes `etc_consensus::test_utils`, the helpers the unit tests of the crates above share.
-test-utils = []
+test-utils = [
+    "etc-etchash/test-utils",
+    "reth-chainspec/test-utils",
+    "reth-consensus/test-utils",
+    "reth-ethereum-primitives/test-utils",
+    "reth-primitives-traits/test-utils",
+]
 std = [
     "alloy-consensus/std",
     "alloy-eips/std",
@@ -58,4 +64,5 @@ std = [
     "reth-execution-types/std",
     "reth-primitives-traits/std",
     "thiserror/std",
+    "tracing/std",
 ]

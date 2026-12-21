@@ -14,7 +14,26 @@ workspace = true
 [features]
 # Exposes `backfill::ForkHold` (stops a fork run, or any run) and `link::LinkRegistry` with
 # `EtcBackfill::for_registry` (several nodes in one process), which the e2e tests of `etc-node` use.
-test-utils = []
+test-utils = [
+    "etc-consensus/test-utils",
+    "etc-engine/test-utils",
+    "reth-chainspec/test-utils",
+    "reth-consensus/test-utils",
+    "reth-db-api/test-utils",
+    "reth-downloaders/test-utils",
+    "reth-engine-tree/test-utils",
+    "reth-ethereum-primitives/test-utils",
+    "reth-evm/test-utils",
+    "reth-network/test-utils",
+    "reth-network-p2p/test-utils",
+    "reth-node-builder/test-utils",
+    "reth-primitives-traits/test-utils",
+    "reth-provider/test-utils",
+    "reth-stages/test-utils",
+    "reth-stages-api/test-utils",
+    "reth-stages-types/test-utils",
+    "reth-tasks/test-utils",
+]
 
 [dependencies]
 # local

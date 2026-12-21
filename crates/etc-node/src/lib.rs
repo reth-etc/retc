@@ -2,7 +2,7 @@
 //!
 //! [`EtcNode`] is the `Node` that `retc` launches: the components of [`EtcComponentsBuilder`] (an
 //! ETC pool, executor, consensus and network, and an idle payload service), payload types, `eth`
-//! API ([`EtcEthApiBuilder`]) and no consensus layer: [`launch`] starts the `PoW` driver
+//! API ([`EtcEthApiBuilder`]) and no consensus layer: [`launch()`] starts the `PoW` driver
 //! (`etc-sync`) and the engine's backfill instead. The add-ons start the template service
 //! (`etc-mining`) and install the mining RPC over Reth's stubs.
 //!
@@ -257,7 +257,7 @@ pub struct EtcNode {
     required: RequiredBlocks,
     /// Where the network component leaves the handles the driver needs, see [`Self::networks`].
     networks: PowNetworks,
-    /// The mining configuration, built once by [`launch`].
+    /// The mining configuration, built once by [`launch()`].
     config: MiningConfig,
     /// The miner's minimum gas price, read by the pool: the configured one on every node until
     /// `miner_setGasPrice`.
@@ -808,7 +808,7 @@ mod tests {
     }
 
     /// The set `retc node` builds from Mordor's pins and checkpoint and the operator's `operator`
-    /// blocks (`disabled` for `--etc.no-checkpoint`), as [`launch`] builds it.
+    /// blocks (`disabled` for `--etc.no-checkpoint`), as [`launch()`] builds it.
     fn node_set(disabled: bool, operator: &[BlockNumHash]) -> RequiredBlocks {
         RequiredBlocks::from_sources(&**MORDOR, disabled, operator.iter().copied()).unwrap().0
     }

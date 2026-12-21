@@ -15,7 +15,29 @@ workspace = true
 # Exposes what the e2e tests read and wire: the mining service and CPU miner cells, the shared
 # multi-node wiring, a consensus without the content rules and `Default`. Not part of the shipped
 # binary.
-test-utils = ["etc-consensus/test-utils", "etc-sync/test-utils"]
+test-utils = [
+    "etc-consensus/test-utils",
+    "etc-engine/test-utils",
+    "etc-etchash/test-utils",
+    "etc-mining/test-utils",
+    "etc-node/test-utils",
+    "etc-sync/test-utils",
+    "reth-chainspec/test-utils",
+    "reth-consensus/test-utils",
+    "reth-db/test-utils",
+    "reth-ethereum-primitives/test-utils",
+    "reth-evm/test-utils",
+    "reth-network/test-utils",
+    "reth-network-p2p/test-utils",
+    "reth-node-builder/test-utils",
+    "reth-primitives-traits/test-utils",
+    "reth-provider/test-utils",
+    "reth-stages-types/test-utils",
+    "reth-tasks/test-utils",
+    "reth-transaction-pool/test-utils",
+    "reth-trie/test-utils",
+    "reth-trie-db/test-utils",
+]
 
 [dependencies]
 # local

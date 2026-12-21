@@ -590,7 +590,7 @@ impl Imported {
             format!("#{} ({})", fmt_int(last), short_hash(self.hash))
         };
         let mgas = self.gas as f64 / 1_000_000.0;
-        let rate = (!self.took.is_zero()).then(|| mgas / self.took.as_secs_f64());
+        let rate = (!self.took.is_zero()).then_some(mgas / self.took.as_secs_f64());
         format!(
             "Imported {blocks} | {} txs | {mgas:.2} MGas | {:.1} ms | {} MGas/s | peers {peers}",
             fmt_int(self.txs),

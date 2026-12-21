@@ -44,4 +44,5 @@ std = [
     "etc-chainspec/std",
     "sha3/std",
     "thiserror/std",
+    "tracing/std",
 ]

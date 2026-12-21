@@ -1,6 +1,6 @@
 //! Built-in checkpoints: one recent block `(number, hash)` of each public network, embedded from
 //! `res/checkpoint/<network>.json` and held by the node as a required block, with the ladder
-//! below it (one ancestor every [`LADDER_STEP`] blocks down to the highest pin of the chain
+//! below it (one ancestor every `LADDER_STEP` blocks down to the highest pin of the chain
 //! spec), each rung held as a required block too. The file is parsed when the network's spec is
 //! first built; a malformed one fails this crate's tests.
 //!
