@@ -51,7 +51,7 @@ use reth_network::{
 };
 use reth_node_api::NodeTypesWithDBAdapter;
 use reth_node_core::{
-    args::RpcServerArgs,
+    args::{PruningArgs, RpcServerArgs},
     dirs::{ChainPath, DataDirPath},
 };
 use reth_primitives_traits::{RecoveredBlock, SealedBlock, SealedHeader};
@@ -413,6 +413,40 @@ async fn launch_lax(
     stall: Duration,
     tail: Option<u64>,
 ) -> eyre::Result<Vec<Node>> {
+    let pruning = PruningArgs::default();
+    launch_pruned(
+        count,
+        lax,
+        chain,
+        probe,
+        registry,
+        config,
+        sub_chunk,
+        restartable,
+        hold,
+        stall,
+        tail,
+        pruning,
+    )
+    .await
+}
+
+/// [`launch_lax`] with the pruning flags `pruning` (`--full`, `--minimal`, ...).
+#[expect(clippy::too_many_arguments)]
+async fn launch_pruned(
+    count: usize,
+    lax: &[usize],
+    chain: Arc<EtcChainSpec>,
+    probe: &BackfillProbe,
+    registry: Registry,
+    config: DriverConfig,
+    sub_chunk: u64,
+    restartable: bool,
+    hold: ForkHold,
+    stall: Duration,
+    tail: Option<u64>,
+    pruning: PruningArgs,
+) -> eyre::Result<Vec<Node>> {
     let lax = lax.to_vec();
     let args = EtcArgs {
         seal_check_interval: u64::MAX,
@@ -460,6 +494,7 @@ async fn launch_lax(
         .with_tree_config_modifier(engine_tree_config)
         // As `retc node` does by default: Retc has no consensus layer, so no auth server runs.
         .with_rpc_modifier(|rpc| RpcServerArgs { disable_auth_server: true, ..rpc })
+        .with_node_config_modifier(move |config| config.with_pruning(pruning.clone()))
         // No invalid-block witness hook: the tests send invalid blocks on purpose, and the hook
         // fails with an ERROR on one whose parent is a side block (it reads canonical state only).
         .with_node_config_modifier(|mut config| {
@@ -2568,5 +2603,52 @@ async fn import_checked_holds_a_chain_file_to_the_uncle_ancestry_rules() -> eyre
             "{name}: the import went past the bad block: {last}, {result:?}"
         );
     }
+    Ok(())
+}
+
+/// A `--full` node stopped before the pruner's first run starts again on its data directory: the
+/// engine saves blocks 1 to 3 at shutdown with the senders checkpoint at 3 and no senders written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_node_restarts_before_the_first_prune() -> eyre::Result<()> {
+    let pruning = PruningArgs { full: true, ..Default::default() };
+    restart_pruned(pruning, 3).await
+}
+
+/// The same with `--prune.minimum-distance 90000`, where the pruner never runs on a young chain.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_node_with_a_long_minimum_distance_restarts() -> eyre::Result<()> {
+    let pruning = PruningArgs { full: true, minimum_distance: Some(90_000), ..Default::default() };
+    restart_pruned(pruning, 9).await
+}
+
+/// Builds `blocks` blocks on a restartable node launched with `pruning`, restarts it and checks
+/// it keeps them.
+async fn restart_pruned(pruning: PruningArgs, blocks: u64) -> eyre::Result<()> {
+    reth_tracing::init_test_tracing();
+    let registry: Registry = Arc::new(Mutex::new(LinkRegistry::default()));
+    let (probe, config, hold) =
+        (BackfillProbe::default(), DriverConfig::default(), ForkHold::default());
+    let mut nodes = launch_pruned(
+        1,
+        &[],
+        chain_spec(),
+        &probe,
+        registry.clone(),
+        config,
+        BACKFILL_CHUNK,
+        true,
+        hold,
+        BACKFILL_STALL,
+        None,
+        pruning,
+    )
+    .await?;
+    let node = nodes.pop().unwrap();
+    let (head, _) = build_chain(&node, blocks).await?;
+    *registry.lock().expect("the registry lock") = LinkRegistry::default();
+    let node = node.restart().await?;
+    let _teardown = Teardown::of([&node]);
+    assert_eq!(node.inner.provider.best_block_number()?, blocks);
+    assert_eq!(node.block_hash(blocks), head.hash());
     Ok(())
 }
