@@ -375,8 +375,8 @@ const SNAPSHOT_HOST: &str = "https://snapshots.retc.dev";
 const DOWNLOAD_LONG_HELP: &str = "\
 Custom URL to download a single snapshot archive.\n\n\
 Without a source, the latest snapshot of the selected chain at https://snapshots.retc.dev is \
-used; --list shows them. Only mainnet snapshots are published. --manifest-url <URL> and \
---manifest-path <PATH> name a modular snapshot manifest instead.\n\n\
+used; --list shows them. --manifest-url <URL> and --manifest-path <PATH> name a modular \
+snapshot manifest instead.\n\n\
 Local file:// URLs are also supported for extracting snapshots from disk.";
 
 /// Retc's clap `Command`: Reth's, for [`EtcCli`], with the adjustments of the module docs. Every
