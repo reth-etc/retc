@@ -188,7 +188,7 @@ Names fixed by Reth stay as they are: metrics are prefixed `reth_` (with `reth_i
 
 ## Snapshots and imports
 
-* `retc download` takes the latest snapshot from `https://snapshots.retc.dev` (`--list` shows them); `--manifest-url <URL>`, `--manifest-path <PATH>` or `-u <URL>` names another source. `--archive`, `--full` and `--minimal` all take what they need from the same archive snapshot. Only mainnet snapshots are published.
+* `retc download` takes the latest snapshot from `https://snapshots.retc.dev` (`--list` shows them); `--manifest-url <URL>`, `--manifest-path <PATH>` or `-u <URL>` names another source. `--archive`, `--full` and `--minimal` all take what they need from the same archive snapshot. Mainnet and Mordor snapshots are published.
 * `retc snapshot-manifest --chain-id` defaults to 61.
 * `retc import` replays an RLP export. `retc import-checked` does the same and also applies the uncle ancestry rules (the uncle's parent among the last 7 ancestors, difficulty against it, no double reward), which `retc import`, `retc re-execute` and `retc stage` skip with a warning; it does not take `--no-state`.
 * `retc import-era` needs `--path` or `--url`: there is no ERA host for Ethereum Classic.
