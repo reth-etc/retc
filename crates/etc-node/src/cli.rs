@@ -8,10 +8,9 @@
 //! line, on Reth's public hooks only: Reth's names and hosts are replaced in the help texts;
 //! flags that do not apply to a proof-of-work chain, or that Retc sets itself
 //! ([`unsupported_flag`]), are refused by `retc node` ([`refused_flag`]; clap cannot remove an
-//! argument, so each stays defined and hidden); `retc download` has no default source
-//! ([`require_download_source`]); `--network-id` defaults to the chain spec's
-//! ([`missing_network_id`]); the stdout filter of `retc node` is
-//! [`crate::log`]'s.
+//! argument, so each stays defined and hidden); `retc download` defaults to [`SNAPSHOT_HOST`]
+//! ([`download_defaults`]); `--network-id` defaults to the chain spec's
+//! ([`missing_network_id`]); the stdout filter of `retc node` is [`crate::log`]'s.
 //!
 //! Design: `README.md`, "Running a node"; `docs/architecture/sync.md`, "Clearing an unreadable
 //! fork mark".
@@ -368,35 +367,17 @@ otherwise.";
 const SNAPSHOT_CHAIN_ID_HELP: &str = "\
 Chain ID: 61 (classic) or 63 (mordor).";
 
-/// The long help of `retc download -u`, which Reth generates from a list of snapshot hosts.
+/// The host `retc download` takes its snapshots from.
+const SNAPSHOT_HOST: &str = "https://snapshots.retc.dev";
+
+/// The long help of `retc download -u`. Reth's generated one sends the reader to the root of the
+/// host, which serves no page.
 const DOWNLOAD_LONG_HELP: &str = "\
-Specify a snapshot URL.\n\n\
-No Ethereum Classic snapshot host is published, so `retc download` has no default source: it \
-never contacts one unless you name it. Name a source with -u <URL> (one archive), \
---manifest-url <URL> or --manifest-path <PATH> (a modular snapshot manifest).\n\n\
+Custom URL to download a single snapshot archive.\n\n\
+Without a source, the latest snapshot of the selected chain at https://snapshots.retc.dev is \
+used; --list shows them. Only mainnet snapshots are published. --manifest-url <URL> and \
+--manifest-path <PATH> name a modular snapshot manifest instead.\n\n\
 Local file:// URLs are also supported for extracting snapshots from disk.";
-
-/// The about line of `retc download`.
-const DOWNLOAD_ABOUT: &str = "Download a snapshot from a source you name (there is no default \
-source for Ethereum Classic)";
-
-/// What `retc download` says without a source.
-const NO_SNAPSHOT_SOURCE: &str = "\
-there is no default snapshot source for Ethereum Classic: no snapshot host is published, and \
-`retc download` never contacts Reth's snapshot servers\n\n\
-name a source with one of:\n\
-\t--manifest-url <URL>\n\
-\t--manifest-path <PATH>\n\
-\t-u <SNAPSHOT-URL>";
-
-/// What `retc download --list` says: it lists the snapshots of a host.
-const NO_SNAPSHOT_LISTING: &str = "\
---list queries a snapshot host, and no Ethereum Classic snapshot host is published, so there is \
-nothing to list\n\n\
-name a source to download from with one of:\n\
-\t--manifest-url <URL>\n\
-\t--manifest-path <PATH>\n\
-\t-u <SNAPSHOT-URL>";
 
 /// Retc's clap `Command`: Reth's, for [`EtcCli`], with the adjustments of the module docs. Every
 /// adjustment is made with clap's builder methods on the command Reth's derive generates, so it
@@ -414,7 +395,6 @@ pub fn command() -> Command {
                 .hide_default_value(true)
         })
         .mut_subcommand("node", hide_unsupported_flags)
-        .mut_subcommand("download", shape_download)
         .mut_subcommand("snapshot-manifest", |sub| {
             sub.mut_arg("chain_id", |arg| {
                 arg.default_value(CLASSIC_CHAIN_ID.to_string()).help(SNAPSHOT_CHAIN_ID_HELP)
@@ -618,42 +598,15 @@ fn refusal(long: &str, reason: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------------------------
-// `retc download`: no default source.
+// `retc download`: the snapshot host.
 // ---------------------------------------------------------------------------------------------
 
-/// The defaults of `retc download`: no known snapshot, no host (Reth's point at third-party
-/// hosts for Ethereum mainnet). When an Ethereum Classic snapshot host exists, append
-/// `.with_snapshot_source_url(..)` here and delete [`require_download_source`] and its call in
-/// [`parse_from`].
+/// The defaults of `retc download`: [`SNAPSHOT_HOST`] alone, in place of Reth's third-party hosts
+/// of Ethereum snapshots.
 fn download_defaults() -> DownloadDefaults {
-    DownloadDefaults {
-        available_snapshots: Vec::new(),
-        default_base_url: "".into(),
-        default_chain_aware_base_url: None,
-        snapshot_api_url: "".into(),
-        long_help: Some(DOWNLOAD_LONG_HELP.to_owned()),
-        full_preset_includes_rocksdb_indices: false,
-    }
-}
-
-/// Hides `--list` (it lists a host's snapshots, and there is none) and rewrites `download`'s about.
-fn shape_download(download: Command) -> Command {
-    download.about(DOWNLOAD_ABOUT).mut_arg("list", |arg| arg.hide(true))
-}
-
-/// Refuses `retc download` without a source. With no `-u`, `--manifest-url` or `--manifest-path`
-/// Reth discovers a snapshot at the host of its defaults, and `--list` asks it; Retc has none
-/// ([`download_defaults`]), so the command line is refused here, before Reth reads anything.
-fn require_download_source(matches: &ArgMatches) -> Option<&'static str> {
-    let (name, download) = matches.subcommand()?;
-    if name != "download" {
-        return None;
-    }
-    let given = |id: &str| download.value_source(id) == Some(ValueSource::CommandLine);
-    if ["url", "manifest_url", "manifest_path"].into_iter().any(given) {
-        return None;
-    }
-    Some(if given("list") { NO_SNAPSHOT_LISTING } else { NO_SNAPSHOT_SOURCE })
+    DownloadDefaults::default()
+        .with_snapshot_source_url(SNAPSHOT_HOST)
+        .with_long_help(DOWNLOAD_LONG_HELP)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -730,11 +683,6 @@ fn parse_from(args: Vec<OsString>) -> Result<EtcCli, clap::Error> {
     };
     if let Some(message) = refused_flag(&matches, command.find_subcommand("node").unwrap()) {
         return Err(refuse(&args, &message));
-    }
-    // The day a snapshot host exists (`download_defaults`), this check goes.
-    if let Some(message) = require_download_source(&matches) {
-        let kind = ErrorKind::MissingRequiredArgument;
-        return Err(usage_error(&args, &["download"], kind, message));
     }
     from_matches(&matches)
 }
@@ -864,7 +812,7 @@ fn from_matches(matches: &ArgMatches) -> Result<EtcCli, clap::Error> {
 ///   `engine_tree_config` applies: the parsed defaults are the values in use, and `--help` prints
 ///   only the persistence threshold (the buffer flag has no clap default, the backfill flag is
 ///   hidden);
-/// - no snapshot source for `retc download` ([`download_defaults`]).
+/// - [`SNAPSHOT_HOST`] as the snapshot source of `retc download`.
 pub(crate) fn init_defaults() {
     let _ = DefaultRpcServerArgs::default()
         .with_ipcpath("/tmp/retc.ipc".to_owned())
@@ -1211,29 +1159,11 @@ mod tests {
     }
 
     #[test]
-    fn download_without_a_source_is_refused_before_reth_reads_anything() {
-        for chain in [&[][..], &["--chain", "mordor"], &["--chain", "classic", "--minimal"]] {
-            let mut args = vec!["download"];
-            args.extend(chain);
-            let err = parse(&args).unwrap_err();
-            assert_eq!(err.kind(), ErrorKind::MissingRequiredArgument, "{args:?}");
-            assert_eq!(err.exit_code(), 2);
-            let message = err.to_string();
-            let named = "no default snapshot source for Ethereum Classic";
-            assert!(message.contains(named), "{message}");
-            for flag in ["--manifest-url", "--manifest-path", "-u"] {
-                assert!(message.contains(flag), "{flag}: {message}");
-            }
-            assert!(!message.contains("snapshots.reth.rs"), "{message}");
-            assert!(!message.contains("mainnet"), "{message}");
-            assert!(message.contains("Usage: retc download"), "{message}");
+    fn download_without_a_source_and_list_parse() {
+        for args in [&["download"][..], &["download", "--list"], &["download", "--chain", "mordor"]]
+        {
+            assert_matches!(parse(args).unwrap().command, Commands::Download(_));
         }
-        // `--list` queries a host: it is refused too, and says so.
-        let err = parse(&["download", "--list"]).unwrap_err();
-        assert_eq!(err.exit_code(), 2);
-        assert!(err.to_string().contains("--list queries a snapshot host"), "{err}");
-        let err = parse(&["download", "--list-snapshots", "--chain", "mordor"]).unwrap_err();
-        assert!(err.to_string().contains("nothing to list"), "{err}");
     }
 
     #[test]
@@ -1251,25 +1181,15 @@ mod tests {
     }
 
     #[test]
-    fn the_download_defaults_name_no_host() {
+    fn the_download_defaults_name_retcs_host_alone() {
         let defaults = download_defaults();
-        assert!(defaults.available_snapshots.is_empty());
-        for url in [&defaults.default_base_url, &defaults.snapshot_api_url] {
-            assert!(url.is_empty(), "{url}");
-        }
-        assert_eq!(defaults.default_chain_aware_base_url, None);
-        let help = defaults.long_help();
-        assert!(help.contains("No Ethereum Classic snapshot host is published"), "{help}");
-        for flag in ["--manifest-url", "--manifest-path", "-u"] {
-            assert!(help.contains(flag), "{flag}: {help}");
-        }
-        let help = help.to_lowercase();
-        for word in ["reth.rs", "publicnode", "mainnet", "http"] {
-            assert!(!help.contains(word), "{word}: {help}");
-        }
-        // `--list` lists a host's snapshots: hidden.
+        assert_eq!(defaults.available_snapshots, [format!("{SNAPSHOT_HOST} (default)")]);
+        assert_eq!(defaults.default_base_url, SNAPSHOT_HOST);
+        assert_eq!(defaults.default_chain_aware_base_url.as_deref(), Some(SNAPSHOT_HOST));
+        assert_eq!(defaults.snapshot_api_url, format!("{SNAPSHOT_HOST}/api/snapshots"));
+        assert!(defaults.long_help().contains(SNAPSHOT_HOST));
         let command = command();
-        assert!(arg(&sub(&command, &["download"]), "list").is_hide_set());
+        assert!(!arg(&sub(&command, &["download"]), "list").is_hide_set());
     }
 
     #[test]

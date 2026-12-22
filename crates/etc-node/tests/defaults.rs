@@ -97,24 +97,24 @@ fn a_sender_may_hold_as_many_transactions_as_a_sub_pool() {
 }
 
 #[test]
-fn download_names_no_host_in_its_defaults_or_its_help() {
+fn download_names_retcs_snapshot_host_alone() {
     setup();
     let defaults = DownloadDefaults::get_global();
-    assert!(defaults.available_snapshots.is_empty());
-    assert!(defaults.snapshot_api_url.is_empty() && defaults.default_base_url.is_empty());
+    assert_eq!(defaults.available_snapshots, ["https://snapshots.retc.dev (default)"]);
+    assert_eq!(defaults.default_base_url, "https://snapshots.retc.dev");
+    assert_eq!(defaults.snapshot_api_url, "https://snapshots.retc.dev/api/snapshots");
     let mut command = command();
     command.build();
     let mut download = command.find_subcommand("download").unwrap().clone();
     for help in [download.render_help().to_string(), download.render_long_help().to_string()] {
         let lower = help.to_lowercase();
-        for word in ["reth.rs", "publicnode", "mainnet", "https://"] {
+        for word in ["reth.rs", "publicnode", "ethereum mainnet"] {
             assert!(!lower.contains(word), "{word}: {help}");
         }
+        assert!(help.contains("--list"), "{help}");
     }
     let long = download.render_long_help().to_string();
-    assert!(long.contains("No Ethereum Classic snapshot host is published"), "{long}");
-    assert!(long.contains("--manifest-url") && long.contains("--manifest-path"), "{long}");
-    assert!(!long.contains("--list"), "{long}");
+    assert!(long.contains("https://snapshots.retc.dev"), "{long}");
 }
 
 #[test]
