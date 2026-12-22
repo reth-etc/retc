@@ -166,7 +166,7 @@ What Retc does not do, or does only in part. Each item states its scope; the lin
 
 **Operational**
 
-* **`retc download` has no default source and `import-era` no ERA host**, because none is published for Ethereum Classic. When a snapshot host exists, the change is `DownloadDefaults::with_snapshot_source_url` in `download_defaults` and removing `require_download_source` (`etc-node/src/cli.rs`).
+* **Only mainnet snapshots are published**, so `retc download` on Mordor needs a named source. **`import-era` has no ERA host**, because none is published for Ethereum Classic.
 * **A restart loses the chunk being downloaded** and the unfinished part of the sub-chunk being written; the node resumes from its persisted head ([sync.md](sync.md#what-a-restart-loses)).
 * **Right after a backfill, fork choice waits for the head's total difficulty** to be indexed: a block on top of the head is unaffected, a block off its branch waits as a side block. Until then the first `Status` of a fresh start can carry total difficulty 0 ([sync.md](sync.md#total-difficulty-store)).
 * **Records of invalid blocks are in memory only**, so after a restart the same bad claim is tried once more ([sync.md](sync.md#limits-and-accepted-risks)).
