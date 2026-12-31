@@ -99,7 +99,7 @@ Defaults of `retc node`:
 * Network id 1 on `classic` and 7 on `mordor`; for a genesis file, its `networkId`, or else its chain id. `--network-id` sets another.
 * Peers are found through Discv4 and DNS discovery.
 * The transaction pool accepts legacy transactions and, once the head is at Magneto, EIP-2930 ones. A peer's transaction must pay a gas price of at least 1 wei (`--txpool.minimal-protocol-fee`); one sent through the node's RPC may pay zero.
-* A sender may hold up to 10,000 transactions in the pool (`--txpool.max-account-slots`; Reth's default is 16), so that a reorg whose two heads are at most 64 blocks apart re-injects every transaction of its old blocks; a deeper one re-injects none. After a backfill run the pool drops the transactions below their sender's nonce and those their sender cannot pay.
+* A sender may hold up to 10,000 transactions in the pool (`--txpool.max-account-slots`; Reth's default is 16), so that a reorg whose two heads are at most 64 blocks apart re-injects every transaction of its old blocks; a deeper one re-injects none. After a backfill run the pool drops the transactions below their sender's nonce.
 * The IPC RPC socket is `/tmp/retc.ipc`.
 * The log file is `retc.log` (see [Data directory and logs](#data-directory-and-logs)).
 * Mining is off; `--mine` turns it on (see [Mining](#mining)).

@@ -86,9 +86,8 @@ pub(crate) fn bound_reinjection<N: NodePrimitives>(
 }
 
 /// Reconciles `pool` with the chain at a head it was not told about, the end of a backfill run:
-/// the pool and its validator move to the head, and each sender's transactions below its nonce,
-/// or costing more than its balance, are dropped. Reth's maintenance hears of no block a backfill
-/// writes, and parks unpayable transactions.
+/// the pool and its validator move to the head, and each sender's transactions follow its nonce and
+/// balance as after any block. Reth's maintenance hears of no block a backfill writes.
 pub(crate) async fn reconcile_unnotified_heads<P, Pool>(provider: P, pool: Pool, link: DriverEnd)
 where
     P: StateProviderFactory
@@ -137,13 +136,12 @@ impl Unnotified {
     }
 }
 
-/// Moves `pool` and its validator to `tip`, and drops the transactions of `pool` below their
-/// sender's nonce or costing more than its balance, with `account` reading the accounts.
+/// Moves `pool` and its validator to `tip`, with `account` reading the accounts: the transactions
+/// below their sender's nonce are dropped, and those it cannot pay are queued.
 ///
 /// The update lists every pool sender as changed, since the blocks of a backfill run leave no
-/// changeset to read, and the unpayable transactions as mined, which prunes them as a removal does
-/// (their dependents are parked by the account update). The fees are Reth's, which are zero on
-/// ETC: its headers have no base fee and its chain spec no blob parameters.
+/// changeset to read. The fees are Reth's, which are zero on ETC: its headers have no base fee and
+/// its chain spec no blob parameters.
 fn reconcile<Pool, S>(
     pool: &Pool,
     tip: &SealedBlock<Pool::Block>,
@@ -154,11 +152,9 @@ where
     Pool: TransactionPoolExt,
     S: EthChainSpec<Header = <Pool::Block as Block>::Header>,
 {
-    let (mut accounts, mut unpayable) = (Vec::new(), Vec::new());
+    let mut accounts = Vec::new();
     for address in pool.unique_senders() {
         let Account { nonce, balance, .. } = account(&address)?.unwrap_or_default();
-        let txs = pool.get_transactions_by_sender(address);
-        unpayable.extend(txs.iter().filter(|tx| *tx.cost() > balance).map(|tx| *tx.hash()));
         accounts.push(ChangedAccount { address, nonce, balance });
     }
     let header = tip.header();
@@ -170,7 +166,7 @@ where
         pending_block_blob_fee: header
             .maybe_next_block_blob_fee(spec.blob_params_at_timestamp(header.timestamp())),
         changed_accounts: accounts,
-        mined_transactions: unpayable,
+        mined_transactions: Vec::new(),
         update_kind: PoolUpdateKind::Commit,
     });
     Ok(())
@@ -197,9 +193,9 @@ mod tests {
         noop::MockTransactionValidator,
         test_utils::{MockOrdering, MockTransaction},
         CoinbaseTipOrdering, LocalTransactionConfig, Pool, PoolTransaction, TransactionOrigin,
-        TransactionPool, TransactionValidationOutcome,
+        TransactionPool, TransactionValidationOutcome, ValidPoolTransaction,
     };
-    use std::sync::Arc;
+    use std::{collections::HashSet, sync::Arc};
 
     const ONE_GWEI: u128 = 1_000_000_000;
     // Any price above every floor: these tests are about transaction types, not price.
@@ -487,7 +483,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reconciling_drops_what_is_below_the_nonce_or_costs_more_than_the_balance() {
+    async fn reconciling_drops_what_is_below_the_nonce_and_queues_what_costs_more_than_the_balance()
+    {
         let pool = Pool::new(
             MockTransactionValidator::default(),
             MockOrdering::default(),
@@ -503,18 +500,32 @@ mod tests {
                 .with_gas_price(10)
                 .with_value(U256::from(value))
         };
-        // On the chain `a` sent two transactions and `b` holds less than its second one costs.
-        let txs = [tx(a, 0, 0), tx(a, 1, 0), tx(a, 2, 0), tx(b, 0, 0), tx(b, 1, 100_000)];
+        // On the chain `a` sent two transactions, the first for most of its balance, and `b` holds
+        // less than its second one costs.
+        let txs = [
+            tx(a, 0, 900_000),
+            tx(a, 1, 0),
+            tx(a, 2, 0),
+            tx(b, 0, 0),
+            tx(b, 1, 100_000),
+            tx(b, 2, 0),
+        ];
         for tx in &txs {
             pool.add_transaction(TransactionOrigin::External, tx.clone()).await.unwrap();
         }
+        let mut announced = pool.pending_transactions_listener();
         let accounts = |address: &Address| {
             let nonce = if *address == a { 2 } else { 0 };
             Ok(Some(Account { nonce, balance: U256::from(300_000), ..Default::default() }))
         };
         reconcile(&pool, &head(1, 8_000_000), &spec(), accounts).unwrap();
-        let kept: Vec<_> = txs.iter().map(|tx| pool.contains(tx.get_hash())).collect();
-        assert_eq!(kept, [false, false, true, true, false]);
+        let hashes = |kept: Vec<Arc<ValidPoolTransaction<_>>>| {
+            kept.iter().map(|tx| *tx.hash()).collect::<HashSet<_>>()
+        };
+        let expected = |kept: &[usize]| kept.iter().map(|i| *txs[*i].get_hash()).collect();
+        assert_eq!(hashes(pool.pending_transactions()), expected(&[2, 3]));
+        assert_eq!(hashes(pool.queued_transactions()), expected(&[4, 5]));
+        assert!(announced.try_recv().is_err(), "what was pending is not announced again");
     }
 
     /// A sealed block `number` with the given gas limit.
