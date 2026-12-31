@@ -6,8 +6,7 @@
 # (crates/etc-chainspec/res/checkpoint/<network>.json, see docs/architecture/cheap-chain.md). A
 # release protects as well as its checkpoint is recent, so this workflow is run by hand when a
 # release is being prepared (Actions, "Update checkpoint", Run workflow), and its pull request is
-# reviewed and merged BEFORE the release is tagged. There is no release workflow yet; when there
-# is one, it should depend on this step having been merged.
+# reviewed and merged BEFORE the release is tagged, which starts release.yml.
 #
 # What it does:
 #
