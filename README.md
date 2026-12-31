@@ -60,6 +60,18 @@ cargo test -p etc-node --test e2e
 
 The Etchash tests generate the real epoch caches (16.8 MB for epoch 0, 42 MB for epoch 195) and check ETC mainnet blocks 1 and 11,700,000; the dev profile builds `etc-etchash`, `etc-consensus` and `sha3` with optimisations so that they take a few seconds.
 
+### Reproducible builds
+
+The Linux archives of a release can be rebuilt bit for bit from its tag, to check that they hold what the source says. On a machine of the same architecture, with Docker:
+
+```sh
+git clone --branch <tag> https://github.com/reth-etc/retc && cd retc
+docker build -f Dockerfile.reproducible -o out .
+sha256sum out/*.tar.gz      # the hash of the release's archive
+```
+
+`Dockerfile.reproducible` pins the Rust version, the system packages and the build options. The macOS archive is not reproducible.
+
 ## Tests
 
 `cargo test --workspace` runs the unit tests, the recorded `evm t8n` replays and the end-to-end tests. CI also runs the Ethereum Classic execution specs (ECES) fixtures, from [classix-dev/ethereum-classic-execution-specs](https://github.com/classix-dev/ethereum-classic-execution-specs), the way Reth runs the Ethereum Foundation fixtures. `eces-rev` pins the release (`tests@v0.1.0`) and the SHA-256 of its `fixtures.tar.gz`. The `eces-tests` crate (`crates/eces-tests`, behind its `eces-tests` feature, so `cargo test --workspace` skips it) uses the runner and fixture models of Reth's `ef-tests` crate and runs:

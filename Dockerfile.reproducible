@@ -1,0 +1,43 @@
+# Builds the Linux archives of a release so that anyone can rebuild them bit for bit. Every input is
+# pinned: this image and its Rust by digest, the packages by the Debian snapshot the image was made
+# from, and the crates by Cargo.lock.
+#
+# To rebuild a release, on a machine of its architecture (see README.md):
+#   docker build -f Dockerfile.reproducible -o out .
+
+FROM docker.io/rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS builder
+
+# The image names its snapshot in comments; its index is past its validity date by design.
+RUN sed -i '/^# http/{N;s|^# \(http[^ ]*\)\nURIs: .*|URIs: \1|}' /etc/apt/sources.list.d/debian.sources && \
+    grep -q '^URIs: http://snapshot.debian.org/' /etc/apt/sources.list.d/debian.sources && \
+    ! grep -q '^URIs: http://deb.debian.org/' /etc/apt/sources.list.d/debian.sources && \
+    echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99snapshot && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends clang cmake libclang-dev
+
+WORKDIR /retc
+COPY . .
+
+# jemalloc otherwise takes the page, huge page and address sizes of the machine that builds it.
+# On aarch64, 2^16 covers the kernels with 64 KiB pages.
+RUN set -eu; \
+    target=$(rustc -vV | sed -n 's/^host: //p'); \
+    case "$target" in \
+      x86_64-*) lg_page=12; export RUSTFLAGS="-C target-cpu=x86-64-v3 -C target-feature=+pclmulqdq" ;; \
+      aarch64-*) lg_page=16 ;; \
+      *) echo "unsupported target $target" >&2; exit 1 ;; \
+    esac; \
+    export JEMALLOC_SYS_WITH_LG_PAGE=$lg_page JEMALLOC_SYS_WITH_LG_HUGEPAGE=21 \
+      JEMALLOC_SYS_WITH_LG_VADDR=48; \
+    SOURCE_DATE_EPOCH=$(git log -1 --pretty=%ct); \
+    export SOURCE_DATE_EPOCH VERGEN_IDEMPOTENT=0 CC=clang CXX=clang++ LC_ALL=C TZ=UTC; \
+    cargo build --locked --bin retc --profile maxperf --target "$target"; \
+    mkdir -p /out/archive; \
+    install -m 755 "target/$target/maxperf/retc" /out/archive; \
+    install -m 644 LICENSE-APACHE LICENSE-MIT README.md /out/archive; \
+    /out/archive/retc --version; \
+    tar --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
+      -C /out/archive -cf - retc LICENSE-APACHE LICENSE-MIT README.md | gzip -n > "/out/retc-$target.tar.gz"
+
+FROM scratch
+COPY --from=builder /out/*.tar.gz /
