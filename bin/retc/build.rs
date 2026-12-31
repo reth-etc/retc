@@ -7,7 +7,7 @@
 //! `etc_node::version` (unit-tested there) and read by `src/main.rs` with `env!`.
 
 use smolgen::{Build, Cargo, Emitter, Gitcl};
-use std::{env, error::Error};
+use std::{env, error::Error, path::PathBuf};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut emitter = Emitter::default();
@@ -32,10 +32,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rustc-env=RETC_TARGET_TRIPLE={}", env::var("VERGEN_CARGO_TARGET_TRIPLE")?);
     println!("cargo:rustc-env=RETC_FEATURES={}", env::var("VERGEN_CARGO_FEATURES")?);
 
-    // The profile name, from the output directory (`target/<profile>/build/<pkg>/out`), as Reth
-    // does: `PROFILE` only says `debug` or `release`, never a custom profile such as `maxperf`.
-    let out_dir = env::var("OUT_DIR")?;
-    let profile = out_dir.rsplit(std::path::MAIN_SEPARATOR).nth(3).unwrap_or("unknown");
+    // The profile name, from the output directory (`target/<profile>/build/...`): `PROFILE` only
+    // says `debug` or `release`, never a custom profile such as `maxperf`. How deep the directory
+    // is below `build` depends on the Cargo version.
+    let out_dir = PathBuf::from(env::var("OUT_DIR")?);
+    let profile = out_dir
+        .ancestors()
+        .skip_while(|dir| !dir.ends_with("build"))
+        .nth(1)
+        .and_then(|dir| dir.file_name()?.to_str())
+        .unwrap_or("unknown");
     println!("cargo:rustc-env=RETC_BUILD_PROFILE={profile}");
     Ok(())
 }
